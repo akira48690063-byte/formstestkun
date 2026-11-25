@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Word→Forms テスト変換</title>
+<meta name="description" content="Wordで作ったテスト問題を、Microsoft Formsのクイックインポートでそのまま正解・配点つきのクイズにできる形に変換します。ファイルはブラウザの中だけで処理されます。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Zen+Kaku+Gothic+New:wght@700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 職員室の実用ツール。落ち着いて、迷わせない。
+   IDEA: 採点済みの答案用紙。赤ペンの丸が「正解」を示す。
+   PICTURE: 問題カードそのもの。正解の選択肢に赤い丸がつく。
+   COLOUR and TYPE: 白い紙、深い緑の黒板色、赤ペンのアクセント。Zen Kaku Gothic New + Noto Sans JP。
+   LAYOUT: 1→2→3の手順を縦に。確認画面が主役。 */
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f3ee,#141a18);--paper:light-dark(#ffffff,#1d2421);--ink:light-dark(#1b2420,#e8ece9);
+--sub:light-dark(#5b6762,#9fb0a9);--line:light-dark(#d9ddd8,#33403b);--board:light-dark(#1f4d3f,#1f4d3f);
+--boardink:#eef5f1;--red:light-dark(#d23a2a,#ff7464);--redbg:light-dark(#fdecea,#3a2220);--ok:light-dark(#1f7a55,#5fd3a0);
+--field:light-dark(#fbfbf9,#161c1a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Zen Kaku Gothic New","Noto Sans JP",sans-serif;line-height:1.15;text-wrap:balance;margin:0}
+header{background:var(--board);color:var(--boardink);padding:clamp(24px,4vw,48px) max(5vw,16px) clamp(20px,3vw,36px)}
+header .in,.wrap{max-width:1000px;margin:0 auto}
+header h1{font-size:clamp(28px,4.5vw,44px);font-weight:900}
+header p{margin:10px 0 0;max-width:64ch;opacity:.9}
+.flow{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:18px;font-size:14px}
+.flow span{display:flex;align-items:center;gap:8px}
+.flow b{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--boardink);color:var(--board);font-size:14px}
+.wrap{padding:0 max(5vw,16px)}
+section{margin:28px auto}
+.step{display:flex;align-items:baseline;gap:12px;margin-bottom:12px}
+.step .n{font:900 30px "Zen Kaku Gothic New",sans-serif;color:var(--red)}
+.step h2{font-size:24px}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:clamp(14px,2.5vw,24px)}
+.drop{display:block;border:2px dashed var(--line);border-radius:10px;padding:22px;text-align:center;cursor:pointer;transition:border-color .2s,background .2s}
+.drop:hover,.drop.over{border-color:var(--board);background:light-dark(#eef4f1,#1a2622)}
+.drop strong{display:block;font-size:18px}
+.drop small{color:var(--sub)}
+textarea,input[type=text],input[type=number],select{font:inherit;font-size:16px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
+textarea:focus,input:focus,select:focus,button:focus-visible{outline:3px solid light-dark(#9cc7b8,#2f6f5c);outline-offset:1px}
+#src{min-height:180px;font-size:15px;line-height:1.5;margin-top:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button{font:inherit;font-weight:500;min-height:44px;padding:8px 18px;border-radius:8px;border:1px solid var(--line);background:var(--paper);color:var(--ink);cursor:pointer}
+button.main{background:var(--board);border-color:var(--board);color:#fff;font-weight:700}
+button.ghost{border-color:transparent;background:none;color:var(--sub);padding:8px 10px}
+button:hover{filter:brightness(1.05)}
+.muted{color:var(--sub);font-size:14px}
+details.tips{margin-top:14px}
+details.tips summary{cursor:pointer;color:var(--board);font-weight:500}
+@media(prefers-color-scheme:dark){details.tips summary{color:var(--ok)}}
+.tips pre{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:14px;white-space:pre-wrap;margin:8px 0}
+.tips ul{margin:8px 0;padding-left:1.3em}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 0;border-bottom:1px solid var(--line);margin-bottom:14px}
+.stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:15px}
+.stats .warn{color:var(--red);font-weight:700}
+.meta{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-bottom:16px}
+.meta label,.lbl{font-size:13px;color:var(--sub);display:block;margin-bottom:3px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:12px}
+.card.bad{border-color:var(--red);box-shadow:inset 4px 0 0 var(--red)}
+.card .top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.card .qn{font:900 20px "Zen Kaku Gothic New",sans-serif;margin-right:4px}
+.card .top select{width:auto}
+.card .pts{display:flex;align-items:center;gap:4px;font-size:14px;white-space:nowrap}
+.card .pts input{width:72px}
+.card .sp{flex:1}
+.card textarea.qt{min-height:44px;resize:vertical}
+.opts{margin-top:10px;display:grid;gap:6px}
+.opt{display:grid;grid-template-columns:44px 28px minmax(0,1fr) 44px;align-items:center;gap:4px}
+.opt .mark{width:40px;height:40px;border-radius:50%;border:2px solid var(--line);background:none;padding:0;min-height:0;display:grid;place-items:center;font-weight:700;font-size:13px;color:var(--sub)}
+.opt .mark.on{border-width:3px}
+.opt .mark.on{border-color:var(--red);color:var(--red);background:var(--redbg)}
+.opt .lab{font-weight:700;color:var(--sub);text-align:center}
+.opt .x{min-height:40px;padding:0}
+.note{font-size:14px;color:var(--red);margin-top:6px}
+.head{display:flex;gap:8px;align-items:center;background:light-dark(#e6ece9,#22302b);border-radius:8px;padding:8px 10px;margin:18px 0 10px}
+.head .tag{font-size:12px;font-weight:700;color:var(--sub);white-space:nowrap}
+.empty{text-align:center;color:var(--sub);padding:28px}
+.out pre{background:var(--field);border:1px solid var(--line);border-radius:8px;padding:12px;max-height:320px;overflow:auto;font-size:14px;white-space:pre-wrap}
+ol.how{padding-left:1.4em;margin:10px 0 0}
+ol.how li{margin:4px 0}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px}
+.chk input{width:20px;height:20px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .25s}
+.toast.on{opacity:1}
+footer{padding:24px max(5vw,16px) 40px;color:var(--sub);font-size:13px;text-align:center}
+@media(max-width:600px){.meta{grid-template-columns:minmax(0,1fr)}.opt{grid-template-columns:44px 22px minmax(0,1fr) 40px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="in">
+<h1>Wordのテストを、Formsのクイズに</h1>
+<p>Wordで作った問題を読み込み、正解と配点を確認して書き出すと、Microsoft Formsの「クイックインポート」で正解・配点つきのクイズができあがります。ファイルはこのブラウザの中だけで処理され、どこにも送信されません。</p>
+<div class="flow"><span><b>1</b>Wordを読み込む</span><span><b>2</b>正解・配点を確認</span><span><b>3</b>書き出してFormsへ</span></div>
+</div></header>
+
+<main class="wrap">
+<section id="s1">
+<div class="step"><span class="n">1</span><h2>問題を読み込む</h2></div>
+<div class="panel">
+<label class="drop" id="drop" for="file"><strong>Wordファイル（.docx）を選ぶ・ここにドロップ</strong><small>または下の欄にWordの文章をそのまま貼り付けてもOK</small></label>
+<input type="file" id="file" accept=".docx" hidden>
+<textarea id="src" placeholder="例）
+1年英語 Unit5 小テスト
+1. 「私はサッカーが好きです」の正しい英文はどれ？
+ア I like soccer.　イ I likes soccer.　ウ I am like soccer.
+答え：ア
+2. (    ) you play tennis?
+A. Are  B. Do  C. Is
+正解：B"></textarea>
+<div class="row" style="margin-top:12px">
+<button class="main" id="parse">読み取る</button>
+<button id="sample">サンプルで試す</button>
+<span class="muted" id="loadmsg"></span>
+</div>
+<details class="tips"><summary>読み取れる書き方</summary>
+<ul>
+<li>問題番号：<code>1.</code> <code>(1)</code> <code>問1</code> <code>Q1</code> <code>①</code>（Wordの自動番号もOK）</li>
+<li>選択肢：<code>ア</code> <code>(ア)</code> <code>A.</code> <code>a)</code> <code>1.</code> <code>①</code>。1行に並べてもOK</li>
+<li>正解：問題のあとに <code>答え：イ</code> <code>正解 B</code> <code>ANS: 2</code>。または最後に「解答」の見出しを置いて <code>1.イ 2.ア …</code></li>
+<li>配点：<code>配点：2</code>、問題文の <code>（3点）</code>、見出しの <code>各2点</code></li>
+<li>選択肢のない問題は「記述式」になります</li>
+</ul>
+<p class="muted">読み取りが合わないところは、次の画面でそのまま直せます。正解の記号は書いていなくても、画面で丸をつければ大丈夫です。</p>
+</details>
+</div>
+</section>
+
+<section id="s2" hidden>
+<div class="step"><span class="n">2</span><h2>正解と配点を確認する</h2></div>
+<div class="meta">
+<div><label for="title">テストの題名（Formsのタイトル）</label><input type="text" id="title"></div>
+<div><label for="desc">説明（任意）</label><input type="text" id="desc" placeholder="例）名前と出席番号を忘れずに"></div>
+</div>
+<div class="bar"><div class="stats" id="stats"></div>
+<div class="row" style="margin-top:8px">
+<span class="muted">配点をまとめて</span><input type="number" id="bulk" min="0" max="100" style="width:80px" value="1"><button id="bulkset">全問に設定</button>
+<button id="onlyBad" class="ghost">未設定の問題へ移動</button>
+</div></div>
+<div id="list"></div>
+<div class="row"><button id="addq">＋ 問題を追加</button></div>
+</section>
+
+<section id="s3" hidden>
+<div class="step"><span class="n">3</span><h2>書き出してFormsに取り込む</h2></div>
+<div class="panel out">
+<label class="lbl" for="headmode">見出し（大問など）の扱い</label>
+<select id="headmode" style="max-width:420px">
+<option value="none">書き出さない</option>
+<option value="prefix">各問題の頭に【見出し】として付ける</option>
+<option value="section">そのまま入れる（Formsでセクションになる場合があります）</option>
+</select>
+<label class="chk"><input type="checkbox" id="textans">記述式の正解も書き出す（うまく入らないときはFormsで設定）</label>
+<div class="row" style="margin:8px 0 14px">
+<button class="main" id="dl">Forms用Wordをダウンロード</button>
+<button id="copy">テキストをコピー</button>
+</div>
+<ol class="how">
+<li><a href="https://forms.office.com/" target="_blank" rel="noopener">forms.office.com</a> を学校のアカウントで開く</li>
+<li>「クイックインポート」→「このデバイスからアップロード」でダウンロードしたWordを選ぶ</li>
+<li>種類を聞かれたら<strong>「クイズ」</strong>を選ぶ</li>
+<li>取り込み後、正解の丸と配点が入っているか確認。図・音声（リスニング）は手で追加</li>
+</ol>
+<p class="muted">クイックインポートは選択式（正解1つ）と記述式に対応しています。複数正解・並べ替え・マッチングはFormsで後から設定してください。</p>
+<details class="tips"><summary>書き出す内容を見る</summary><pre id="preview"></pre></details>
+</div>
+</section>
+</main>
+<footer>Word→Forms テスト変換 ／ 読み込んだファイルはサーバーに送られません ／ Microsoft、Word、Formsは米国Microsoft Corporationの商標です。本ツールはMicrosoftとは関係ありません。</footer>
+<div class="toast" id="toast"></div>
+
+<script id="core">
+/* ===== 読み取り・変換のしくみ（画面なしでも動く部分） ===== */
+const LET='ABCDEFGHIJKLMNOP', KANA='アイウエオカキクケコサシスセソ', LOW='abcdefghijklmnop', CIRC='①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+const norm=s=>String(s).replace(/[^①-⑳]+/g,m=>m.normalize('NFKC')).replace(/[\s　]+/g,' ').trim();
+const decodeEnt=s=>s.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-f]+);/gi,(m,e)=>({lt:'<',gt:'>',amp:'&',quot:'"',apos:"'"})[e.toLowerCase()]||(e[1]&&/x/i.test(e[1])?String.fromCodePoint(parseInt(e.slice(2),16)):String.fromCodePoint(+e.slice(1))));
+const escXml=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+
+/* --- zip（docx）を開く --- */
+async function unzip(buf){
+  const u8=new Uint8Array(buf),dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength),out={};
+  let e=-1;for(let i=u8.length-22;i>=Math.max(0,u8.length-66000);i--){if(dv.getUint32(i,true)===0x06054b50){e=i;break}}
+  if(e<0)throw new Error('Wordファイル（.docx）として開けませんでした');
+  const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);
+  for(let k=0;k<n;k++){
+    const method=dv.getUint16(p+10,true),csize=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+    const name=new TextDecoder().decode(u8.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+    if(!/^word\/(document|numbering|styles)\.xml$/.test(name))continue;
+    const start=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true),data=u8.subarray(start,start+csize);
+    let raw=data;
+    if(method===8){const ds=new DecompressionStream('deflate-raw');raw=new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer())}
+    out[name]=new TextDecoder().decode(raw);
+  }
+  if(!out['word/document.xml'])throw new Error('Wordの本文が見つかりませんでした');
+  return out;
+}
+
+/* --- Wordの自動番号 --- */
+function readNumbering(xml){
+  const abs={},nums={};if(!xml)return{abs,nums};
+  for(const m of xml.matchAll(/<w:abstractNum\b[^>]*w:abstractNumId="(\d+)"[^>]*>([\s\S]*?)<\/w:abstractNum>/g)){
+    const lv={};for(const l of m[2].matchAll(/<w:lvl\b[^>]*w:ilvl="(\d)"[^>]*>([\s\S]*?)<\/w:lvl>/g)){
+      const g=r=>(l[2].match(r)||[])[1];lv[l[1]]={start:+(g(/<w:start w:val="(\d+)"/)||1),fmt:g(/<w:numFmt w:val="([^"]+)"/)||'decimal',text:decodeEnt(g(/<w:lvlText w:val="([^"]*)"/)??'%1.')}}
+    abs[m[1]]=lv}
+  for(const m of xml.matchAll(/<w:num\b[^>]*w:numId="(\d+)"[^>]*>([\s\S]*?)<\/w:num>/g)){const a=(m[2].match(/<w:abstractNumId w:val="(\d+)"/)||[])[1];if(a!=null)nums[m[1]]=a}
+  return{abs,nums};
+}
+function fmtNum(n,f){
+  const roman=x=>{let r='';for(const[v,s]of[[1000,'M'],[900,'CM'],[500,'D'],[400,'CD'],[100,'C'],[90,'XC'],[50,'L'],[40,'XL'],[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']])while(x>=v){r+=s;x-=v}return r};
+  switch(f){case'upperLetter':return LET[(n-1)%16];case'lowerLetter':return LOW[(n-1)%16];
+  case'aiueo':case'aiueoFullWidth':return KANA[(n-1)%15];case'iroha':case'irohaFullWidth':return 'イロハニホヘトチリヌルヲワカヨ'[(n-1)%15];
+  case'decimalEnclosedCircle':case'decimalEnclosedCircleChinese':return CIRC[(n-1)%20];case'decimalEnclosedParen':return'('+n+')';
+  case'upperRoman':return roman(n);case'lowerRoman':return roman(n).toLowerCase();case'bullet':case'none':return'';default:return String(n)}
+}
+function docxToLines(files){
+  const num=readNumbering(files['word/numbering.xml']),cnt={},stNum={};
+  for(const m of (files['word/styles.xml']||'').matchAll(/<w:style\b[^>]*w:styleId="([^"]+)"[^>]*>([\s\S]*?)<\/w:style>/g)){const np=m[2].match(/<w:numPr>([\s\S]*?)<\/w:numPr>/);if(np)stNum[m[1]]=np[1]}
+  let x=files['word/document.xml'].replace(/<mc:Fallback>[\s\S]*?<\/mc:Fallback>/g,'').replace(/<w:rt>[\s\S]*?<\/w:rt>/g,'');
+  const lines=[];
+  for(const p of x.matchAll(/<w:p\b(?:[^>]*[^/])?>([\s\S]*?)<\/w:p>/g)){
+    const body=p[1];let pre='';
+    let np=body.match(/<w:numPr>([\s\S]*?)<\/w:numPr>/);const ps=(body.match(/<w:pStyle w:val="([^"]+)"/)||[])[1];
+    if(ps&&stNum[ps]){const base=stNum[ps];np=[0,np?np[1]+(/<w:numId/.test(np[1])?'':base.match(/<w:numId[^>]*>/)[0]):base]}
+    if(np){const il=+((np[1].match(/<w:ilvl w:val="(\d)"/)||[])[1]||0),id=(np[1].match(/<w:numId w:val="(\d+)"/)||[])[1],a=num.nums[id],lv=a!=null&&num.abs[a];
+      if(lv&&id!=='0'){const c=cnt[id]||(cnt[id]=[]);for(let i=0;i<=il;i++)if(c[i]==null)c[i]=(lv[i]||{start:1}).start-(i===il?1:0);c[il]++;c.length=il+1;
+        const L=lv[il]||{fmt:'decimal',text:'%1.'};if(L.fmt!=='bullet')pre=L.text.replace(/%(\d)/g,(m,d)=>fmtNum(c[d-1]??1,(lv[d-1]||L).fmt))+' '}}
+    let t='';for(const r of body.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/,'').matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:(tab|br|cr)\b[^>]*\/>/g)){t+=r[1]!=null?decodeEnt(r[1]):r[2]==='tab'?'\t':'\n'}
+    for(const s of (pre+t).split('\n'))lines.push(s.replace(/\t/g,'  '));
+  }
+  return lines;
+}
+
+/* --- 1行ずつの読み取り --- */
+const RX={
+  ans:/^[\[(【〔]?\s*(?:答え?|正解|正答|解答|ANS(?:WER)?)\s*[\])】〕]?\s*(?:[:=]|\s)\s*(.+)$/i,
+  key:/^[\[(【〔■●<]?\s*(?:解答(?:例)?|正解|正答|答え|模範解答|ANSWERS?|ANSWER KEY)(?:一覧)?\s*[\])】〕>]?$/i,
+  pts:/^(?:配点|点数|POINTS?)\s*(?:[:=]|\s)\s*(\d+)\s*点?$/i,
+  head:/^(?:[\[【〔<■□●◆◇]|大問|第\s*\d+\s*問|Part\s*\d|Section\s*\d|[IVX]{1,4}\s*[.、 ]|\d{1,2}\s(?=\S)(?![)）.]))/i
+};
+function classify(s){
+  let m;
+  if(m=s.match(/^([①-⑳])\s*(.*)$/))return{k:'num',n:CIRC.indexOf(m[1])+1,rest:m[2],st:'c'};
+  if(m=s.match(/^(?:問|Q|No\.?)\s*(\d{1,3})\s*[.):、]?\s*(.*)$/i))return{k:'num',n:+m[1],rest:m[2],st:'q'};
+  if(m=s.match(/^\((\d{1,3})\)\s*(.*)$/))return{k:'num',n:+m[1],rest:m[2],st:'p'};
+  if(m=s.match(/^(\d{1,3})\s*[.)、:](?!\d)\s*(.*)$/))return{k:'num',n:+m[1],rest:m[2],st:'d'};
+  if(m=s.match(/^\(([A-Pa-pア-ソ])\)\s*(.+)$/)||s.match(/^([A-Pa-pア-ソ])\s*[.)、:]\s*(.+)$/)||s.match(/^([ア-ソ])\s+(.+)$/))return{k:'opt',lab:m[1],rest:m[2]};
+  return{k:'text'};
+}
+function splitInline(s,minMid){
+  const sets=[[KANA,'kana'],[LET,'let'],[LOW,'let'],['123456789','let'],[CIRC,'circ']];
+  for(const[set,kind]of sets){
+    const hits=[];let from=0;
+    for(let i=0;i<set.length;i++){
+      const L=set[i];const tok=kind==='circ'?L:kind==='kana'?`(?:\\(${L}\\)|${L}\\s*[.)、:]|${L}(?=\\s))`:`(?:\\(${L}\\)|${L}\\s*[.)、:](?!\\d))`;
+      const re=new RegExp((kind==='circ'?'':'(?:^|\\s)')+tok+'\\s*','g');re.lastIndex=from;const m=re.exec(s);
+      if(!m||(hits.length&&s.slice(from,m.index).trim()===''&&i>0&&false))break;
+      const lead=m[0].length-m[0].trimStart().length;hits.push({lab:L,st:m.index+lead,en:m.index+m[0].length});from=m.index+m[0].length;
+    }
+    if(hits.length<2)continue;
+    if(hits[0].st!==0&&hits.length<(minMid||3))continue;
+    const opts=hits.map((h,i)=>({lab:h.lab,text:s.slice(h.en,i+1<hits.length?hits[i+1].st:s.length).trim()}));
+    if(opts.some(o=>!o.text))continue;
+    return{stem:s.slice(0,hits[0].st).trim(),opts};
+  }
+  return null;
+}
+function takePoints(t){const m=t.match(/[(\[]\s*(\d{1,3})\s*点\s*[)\]]/);return m?{t:(t.slice(0,m.index)+t.slice(m.index+m[0].length)).trim(),p:+m[1]}:{t,p:null}}
+
+function parseLines(lines){
+  const model={title:'',desc:'',items:[]};let cur=null,key=null,defPts=null,started=false;
+  const newQ=(n,st,text)=>{const tp=takePoints(text);cur={type:'q',num:n,st,text:tp.t,opts:[],labs:[],optSt:null,ansRaw:null,points:tp.p??defPts};
+    const sp=tp.t&&splitInline(tp.t,3);if(sp&&sp.stem){cur.text=sp.stem;sp.opts.forEach(o=>{cur.opts.push(o.text);cur.labs.push(o.lab)});cur.optSt='inline'}
+    model.items.push(cur);started=true};
+  for(const raw of lines){
+    const s=norm(raw);if(!s)continue;
+    if(key){const ps=[...s.matchAll(/(?:問|Q)?\s*\(?(\d{1,3})\)?\s*[.:、)]?\s*([^\s,、。]+)/gi)];
+      if(ps.length)ps.forEach(p=>key.push({n:+p[1],a:p[2]}));else{const cs=[...s.matchAll(/([①-⑳])\s*([^\s,、①-⑳]+)/g)];if(cs.length)cs.forEach(c=>key.push({n:CIRC.indexOf(c[1])+1,a:c[2]}));else key.push({n:null,a:s})}continue}
+    if(started&&RX.key.test(s)){key=[];continue}
+    let m;
+    if(cur&&(m=s.match(RX.ans))){cur.ansRaw=m[1].trim();continue}
+    if(cur&&(m=s.match(RX.pts))){cur.points=+m[1];continue}
+    const inl=splitInline(s,99);
+    if(inl&&cur&&!inl.stem&&(cur.opts.length===0||cur.optSt==='inline'||cur.optSt==='kana'||cur.optSt==='let')){inl.opts.forEach(o=>{cur.opts.push(o.text);cur.labs.push(o.lab)});cur.optSt='inline';continue}
+    const c=classify(s);
+    if(c.k==='num'){
+      const isOpt=cur&&c.st!==cur.st&&((cur.opts.length===0&&c.n===1)||(cur.optSt===c.st&&c.n===cur.opts.length+1));
+      if(isOpt){cur.opts.push(c.rest);cur.labs.push(String(c.n));cur.optSt=c.st;continue}
+      newQ(c.n,c.st,c.rest);continue;
+    }
+    if(c.k==='opt'&&cur){cur.opts.push(c.rest);cur.labs.push(c.lab);cur.optSt=/[ア-ソ]/.test(c.lab)?'kana':'let';continue}
+    if(!started&&!model.title){model.title=s;continue}
+    if(!started&&!RX.head.test(s)&&!model.items.length){model.desc=model.desc?model.desc+' '+s:s;continue}
+    if(cur&&cur.opts.length===0&&!RX.head.test(s)){cur.text=cur.text?cur.text+' '+s:s;continue}
+    if(cur&&cur.opts.length>0&&!RX.head.test(s)&&cur.opts.length<2){cur.opts[cur.opts.length-1]+=' '+s;continue}
+    const pm=s.match(/各\s*(\d{1,3})\s*点/);defPts=pm?+pm[1]:null;
+    const last=model.items[model.items.length-1];
+    if(last&&last.type==='h'&&!cur)last.text+=' '+s;else model.items.push({type:'h',text:s});
+    cur=null;
+  }
+  const qs=model.items.filter(i=>i.type==='q');
+  if(key&&key.length){const uniq=new Set(qs.map(q=>q.num)).size===qs.length&&key.every(k=>k.n!=null);
+    key.forEach((k,i)=>{const q=uniq?qs.find(q=>q.num===k.n):qs[i];if(q&&q.ansRaw==null)q.ansRaw=k.a})}
+  for(const q of qs){
+    q.kind=q.opts.length>=2?'choice':'text';q.answer=-1;q.textAnswer='';
+    if(q.ansRaw!=null){const a=norm(q.ansRaw).replace(/^[(\[]\s*|\s*[)\]]$/g,'').replace(/[.。]$/,'');
+      if(q.kind==='choice'){let i=q.labs.findIndex(l=>norm(l)===a);
+        if(i<0&&/^[A-P]$/i.test(a))i=LET.indexOf(a.toUpperCase());if(i<0&&KANA.includes(a)&&a.length===1)i=KANA.indexOf(a);
+        if(i<0&&/^\d{1,2}$/.test(a))i=+a-1;if(i<0&&CIRC.includes(a)&&a.length===1)i=CIRC.indexOf(a);
+        if(i<0)i=q.opts.findIndex(o=>norm(o).toLowerCase()===a.toLowerCase());
+        q.answer=i>=0&&i<q.opts.length?i:-1;if(q.answer<0)q.ansNote='「'+q.ansRaw+'」を選択肢と結びつけられませんでした'}
+      else q.textAnswer=q.ansRaw}
+    delete q.num;delete q.st;delete q.optSt;delete q.ansRaw;delete q.labs;
+  }
+  return model;
+}
+
+/* --- 書き出し --- */
+function buildLines(model,opt){
+  const out=[];out.push({t:model.title||'テスト',title:true});if(model.desc)out.push({t:model.desc});out.push({t:''});
+  let n=1,h='';
+  for(const it of model.items){
+    if(it.type==='h'){if(opt.head==='section'&&it.text.trim()){out.push({t:it.text.trim()});out.push({t:''})}h=it.text.trim();continue}
+    const text=((opt.head==='prefix'&&h?'【'+h+'】':'')+it.text).replace(/\s+/g,' ').trim()||'（問題文）';
+    out.push({t:n+'. '+text});
+    if(it.kind==='choice'){it.opts.forEach((o,i)=>out.push({t:LET[i]+'. '+(o.replace(/\s+/g,' ').trim()||'（選択肢）')}));if(it.answer>=0)out.push({t:'ANSWER: '+LET[it.answer]})}
+    else if(opt.textAns&&it.textAnswer.trim())out.push({t:'ANSWER: '+it.textAnswer.trim()});
+    if(it.points!=null&&it.points!=='')out.push({t:'POINT: '+it.points});
+    out.push({t:''});n++;
+  }
+  return out;
+}
+const crcT=(()=>{const t=new Uint32Array(256);for(let i=0;i<256;i++){let c=i;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[i]=c>>>0}return t})();
+const crc32=u=>{let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=crcT[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0};
+function zipStore(files){
+  const enc=new TextEncoder(),parts=[],cd=[];let off=0;
+  for(const[name,str]of files){const nb=enc.encode(name),data=enc.encode(str),crc=crc32(data);
+    const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint32(14,crc,true);h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,nb.length,true);
+    parts.push(new Uint8Array(h.buffer),nb,data);
+    const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint32(16,crc,true);c.setUint32(20,data.length,true);c.setUint32(24,data.length,true);c.setUint16(28,nb.length,true);c.setUint32(42,off,true);
+    cd.push(new Uint8Array(c.buffer),nb);off+=30+nb.length+data.length}
+  const cdLen=cd.reduce((a,b)=>a+b.length,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdLen,true);e.setUint32(16,off,true);
+  const all=[...parts,...cd,new Uint8Array(e.buffer)],res=new Uint8Array(all.reduce((a,b)=>a+b.length,0));let p=0;for(const a of all){res.set(a,p);p+=a.length}return res;
+}
+function buildDocx(lines){
+  const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const ps=lines.map(l=>l.t===''?'<w:p/>':`<w:p><w:r><w:rPr><w:rFonts w:ascii="Yu Gothic" w:hAnsi="Yu Gothic" w:eastAsia="Yu Gothic"/>${l.title?'<w:b/><w:sz w:val="32"/>':''}</w:rPr><w:t xml:space="preserve">${escXml(l.t)}</w:t></w:r></w:p>`).join('');
+  return zipStore([
+    ['[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+    ['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+    ['word/document.xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="${W}"><w:body>${ps}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`]
+  ]);
+}
+if(typeof module!=='undefined')module.exports={unzip,docxToLines,parseLines,buildLines,buildDocx,splitInline,classify};
+</script>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+let model=null;
+const SAMPLE=`1年英語 Unit5 確認テスト
+【1】正しい英文を選びなさい。（各2点）
+(1) 「私はサッカーが好きです」
+ア I like soccer.　イ I likes soccer.　ウ I am like soccer.　エ I liking soccer.
+答え：ア
+(2) 「あなたはテニスをしますか」
+ア Are you play tennis?　イ Do you play tennis?　ウ Does you play tennis?
+答え：イ
+【2】(  )に入る語を選びなさい。
+(1) I (  ) a cat.（3点）
+A. have
+B. has
+C. am
+正解：A
+(2) Ken (  ) from Kawaguchi.
+A. are
+B. is
+C. be
+(3) あなたの好きな教科を英語で書きなさい。`;
+const toast=t=>{const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.remove('on'),2200)};
+const save=()=>{try{localStorage.setItem('w2f-model',JSON.stringify(model))}catch(e){}};
+
+function load(m){model=m;$('title').value=m.title;$('desc').value=m.desc;$('s2').hidden=$('s3').hidden=false;render();save()}
+function parseText(){const t=$('src').value;if(!t.trim()){toast('問題の文章が空です');return}
+  const m=parseLines(t.split(/\r?\n/));load(m);
+  const q=m.items.filter(i=>i.type==='q').length;$('loadmsg').textContent=q+'問を読み取りました';
+  $('s2').scrollIntoView({behavior:'smooth'})}
+async function readFile(f){
+  if(!f)return;if(!/\.docx$/i.test(f.name)){toast('.docx形式のWordファイルを選んでください（古い.docは「名前を付けて保存」で.docxに）');return}
+  try{const files=await unzip(await f.arrayBuffer());const lines=docxToLines(files);$('src').value=lines.filter((l,i,a)=>l.trim()||(i>0&&a[i-1].trim())).join('\n');$('loadmsg').textContent='「'+f.name+'」を読み込みました';parseText()}
+  catch(e){toast(e.message||'読み込みに失敗しました')}
+}
+$('file').addEventListener('change',e=>{readFile(e.target.files[0]);e.target.value=''});
+const dz=$('drop');
+['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('over')}));
+['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('over')}));
+dz.addEventListener('drop',e=>readFile(e.dataTransfer.files[0]));
+$('parse').onclick=parseText;
+$('sample').onclick=()=>{$('src').value=SAMPLE;parseText()};
+
+function render(){
+  let n=0;const L='ABCDEFGHIJKLMNOP';
+  $('list').innerHTML=model.items.length?model.items.map((it,i)=>{
+    if(it.type==='h')return`<div class="head" data-i="${i}"><span class="tag">見出し</span><input type="text" data-f="htext" value="${esc(it.text)}"><button class="ghost x" data-a="del" aria-label="見出しを削除">✕</button></div>`;
+    n++;const bad=it.kind==='choice'&&(it.answer<0||it.opts.length<2);
+    return`<div class="card${bad?' bad':''}" data-i="${i}" id="q${i}">
+<div class="top"><span class="qn">${n}</span>
+<select data-f="kind" aria-label="問題の種類"><option value="choice"${it.kind==='choice'?' selected':''}>選択式</option><option value="text"${it.kind==='text'?' selected':''}>記述式</option></select>
+<span class="sp"></span><label class="pts">配点<input type="number" min="0" max="100" data-f="points" value="${it.points??''}" placeholder="なし">点</label>
+<button class="ghost" data-a="del" aria-label="問題を削除">削除</button></div>
+<textarea class="qt" data-f="text" rows="2" aria-label="問題文">${esc(it.text)}</textarea>
+${it.kind==='choice'?`<div class="opts">${it.opts.map((o,j)=>`<div class="opt"><button class="mark${it.answer===j?' on':''}" data-a="ans" data-j="${j}" aria-label="${L[j]}を正解にする" aria-pressed="${it.answer===j}">${it.answer===j?'正解':''}</button><span class="lab">${L[j]}</span><input type="text" data-f="opt" data-j="${j}" value="${esc(o)}" aria-label="選択肢${L[j]}"><button class="ghost x" data-a="delopt" data-j="${j}" aria-label="選択肢${L[j]}を削除">✕</button></div>`).join('')}</div>
+<div class="row" style="margin-top:6px"><button class="ghost" data-a="addopt">＋ 選択肢を追加</button></div>
+${it.opts.length<2?'<div class="note">選択肢が2つ以上必要です</div>':it.answer<0?`<div class="note">正解の丸をつけてください${it.ansNote?'（'+esc(it.ansNote)+'）':''}</div>`:''}`
+:`<div style="margin-top:8px"><label class="lbl">正解（任意・記述式）</label><input type="text" data-f="textAnswer" value="${esc(it.textAnswer||'')}"></div>`}
+</div>`}).join(''):'<div class="empty">問題を読み取れませんでした。1の書き方を確認してください。</div>';
+  stats();
+}
+function stats(){
+  const qs=model.items.filter(i=>i.type==='q'),ch=qs.filter(q=>q.kind==='choice'),bad=ch.filter(q=>q.answer<0||q.opts.length<2).length,tot=qs.reduce((a,q)=>a+(+q.points||0),0);
+  $('stats').innerHTML=`<span>全${qs.length}問</span><span>選択式 ${ch.length}</span><span>記述式 ${qs.length-ch.length}</span><span>合計 ${tot}点</span>${bad?`<span class="warn">正解未設定 ${bad}問</span>`:'<span style="color:var(--ok);font-weight:700">正解はすべて設定済み</span>'}`;
+  $('onlyBad').hidden=!bad;preview();
+}
+function preview(){$('preview').textContent=buildLines(model,opts()).map(l=>l.t).join('\n')}
+const opts=()=>({head:$('headmode').value,textAns:$('textans').checked});
+const markCard=i=>{const it=model.items[i],c=$('q'+i);if(c&&it.type==='q')c.classList.toggle('bad',it.kind==='choice'&&(it.answer<0||it.opts.length<2))};
+
+$('list').addEventListener('input',e=>{
+  const el=e.target,box=el.closest('[data-i]');if(!box)return;const it=model.items[+box.dataset.i],f=el.dataset.f;
+  if(f==='htext')it.text=el.value;else if(f==='text')it.text=el.value;else if(f==='opt')it.opts[+el.dataset.j]=el.value;
+  else if(f==='points')it.points=el.value===''?null:Math.max(0,+el.value);else if(f==='textAnswer')it.textAnswer=el.value;
+  else if(f==='kind'){it.kind=el.value;if(it.kind==='choice'&&it.opts.length<2)while(it.opts.length<2)it.opts.push('');render()}
+  stats();save();
+});
+$('list').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-a]');if(!b)return;const box=b.closest('[data-i]'),i=+box.dataset.i,it=model.items[i],j=+b.dataset.j;
+  if(b.dataset.a==='del'){model.items.splice(i,1)}
+  else if(b.dataset.a==='ans'){it.answer=it.answer===j?-1:j;delete it.ansNote}
+  else if(b.dataset.a==='addopt'){it.opts.push('')}
+  else if(b.dataset.a==='delopt'){it.opts.splice(j,1);if(it.answer===j)it.answer=-1;else if(it.answer>j)it.answer--}
+  render();save();
+  if(b.dataset.a==='addopt'){const ins=$('q'+i).querySelectorAll('input[data-f=opt]');ins[ins.length-1]?.focus()}
+});
+$('title').oninput=e=>{model.title=e.target.value;preview();save()};
+$('desc').oninput=e=>{model.desc=e.target.value;preview();save()};
+$('bulkset').onclick=()=>{const v=$('bulk').value;model.items.forEach(i=>{if(i.type==='q')i.points=v===''?null:+v});render();save();toast('全問を'+v+'点にしました')};
+$('onlyBad').onclick=()=>{const c=document.querySelector('.card.bad');if(c){c.scrollIntoView({behavior:'smooth',block:'center'})}};
+$('addq').onclick=()=>{model.items.push({type:'q',text:'',kind:'choice',opts:['','',''],answer:-1,textAnswer:'',points:null});render();save();const c=$('list').lastElementChild;c.scrollIntoView({behavior:'smooth',block:'center'});c.querySelector('textarea').focus()};
+$('headmode').onchange=preview;$('textans').onchange=preview;
+$('dl').onclick=()=>{
+  const bad=model.items.filter(i=>i.type==='q'&&i.kind==='choice'&&i.answer<0).length;
+  const bytes=buildDocx(buildLines(model,opts())),url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}));
+  const a=document.createElement('a');a.href=url;a.download=((model.title||'テスト').replace(/[\\/:*?"<>|]/g,'_').slice(0,60))+'_Forms用.docx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+  toast(bad?'ダウンロードしました（正解未設定が'+bad+'問あります）':'ダウンロードしました');
+};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(buildLines(model,opts()).map(l=>l.t).join('\n'));toast('コピーしました。Wordに貼り付けて保存してください')}catch(e){$('s3').querySelector('details').open=true;toast('コピーできませんでした。下の内容を選択してコピーしてください')}};
+
+try{const m=JSON.parse(localStorage.getItem('w2f-model')||'null');if(m&&m.items&&m.items.length){load(m);$('loadmsg').textContent='前回の作業を表示しています'}}catch(e){}
+}
+</script>
+</body>
+</html>
