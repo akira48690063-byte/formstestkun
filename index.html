@@ -111,7 +111,8 @@ footer{padding:24px max(5vw,16px) 40px;color:var(--sub);font-size:13px;text-alig
 2. (    ) you play tennis?
 A. Are  B. Do  C. Is
 正解：B"></textarea>
-<div class="row" style="margin-top:12px">
+<label class="chk"><input type="checkbox" id="full">答え・配点・見出しもWordから読み取る（ふだんは問題文と選択肢だけ）</label>
+<div class="row" style="margin-top:4px">
 <button class="main" id="parse">読み取る</button>
 <button id="sample">サンプルで試す</button>
 <span class="muted" id="loadmsg"></span>
@@ -120,11 +121,11 @@ A. Are  B. Do  C. Is
 <ul>
 <li>問題番号：<code>1.</code> <code>(1)</code> <code>問1</code> <code>Q1</code> <code>①</code>（Wordの自動番号もOK）</li>
 <li>選択肢：<code>ア</code> <code>(ア)</code> <code>A.</code> <code>a)</code> <code>1.</code> <code>①</code>。1行に並べてもOK</li>
-<li>正解：問題のあとに <code>答え：イ</code> <code>正解 B</code> <code>ANS: 2</code>。または最後に「解答」の見出しを置いて <code>1.イ 2.ア …</code></li>
-<li>配点：<code>配点：2</code>、問題文の <code>（3点）</code>、見出しの <code>各2点</code></li>
 <li>選択肢のない問題は「記述式」になります</li>
+<li>題名・大問の見出し・指示文・名前欄・答え・配点の行は読み飛ばします。正解と配点は次の画面で入れます</li>
+<li>Wordに答えも書いてある場合は、上のチェックを入れると <code>答え：イ</code> <code>配点：2</code> <code>（3点）</code> <code>各2点</code>、最後の「解答」欄の <code>1.イ 2.ア …</code> も読み取ります</li>
 </ul>
-<p class="muted">読み取りが合わないところは、次の画面でそのまま直せます。正解の記号は書いていなくても、画面で丸をつければ大丈夫です。</p>
+<p class="muted">読み取りが合わないところは、次の画面でそのまま直せます。</p>
 </details>
 </div>
 </section>
@@ -147,12 +148,12 @@ A. Are  B. Do  C. Is
 <section id="s3" hidden>
 <div class="step"><span class="n">3</span><h2>書き出してFormsに取り込む</h2></div>
 <div class="panel out">
-<label class="lbl" for="headmode">見出し（大問など）の扱い</label>
+<div id="headwrap"><label class="lbl" for="headmode">見出し（大問など）の扱い</label>
 <select id="headmode" style="max-width:420px">
 <option value="none">書き出さない</option>
 <option value="prefix">各問題の頭に【見出し】として付ける</option>
 <option value="section">そのまま入れる（Formsでセクションになる場合があります）</option>
-</select>
+</select></div>
 <label class="chk"><input type="checkbox" id="textans">記述式の正解も書き出す（うまく入らないときはFormsで設定）</label>
 <div class="row" style="margin:8px 0 14px">
 <button class="main" id="dl">Forms用Wordをダウンロード</button>
@@ -237,6 +238,8 @@ function docxToLines(files){
 const RX={
   ans:/^[\[(【〔]?\s*(?:答え?|正解|正答|解答|ANS(?:WER)?)\s*[\])】〕]?\s*(?:[:=]|\s)\s*(.+)$/i,
   key:/^[\[(【〔■●<]?\s*(?:解答(?:例)?|正解|正答|答え|模範解答|ANSWERS?|ANSWER KEY)(?:一覧)?\s*[\])】〕>]?$/i,
+  junk:/^[\s()\[\]{}_.,・…\-ー=|/*]*$/,
+  name:/(?:氏名|名前)\s*[:(]?[\s_)]*$|^\d*\s*年\s*\d*\s*組|^組\s*\d*\s*番/,
   pts:/^(?:配点|点数|POINTS?)\s*(?:[:=]|\s)\s*(\d+)\s*点?$/i,
   head:/^(?:[\[【〔<■□●◆◇]|大問|第\s*\d+\s*問|Part\s*\d|Section\s*\d|[IVX]{1,4}\s*[.、 ]|\d{1,2}\s(?=\S)(?![)）.]))/i
 };
@@ -269,19 +272,19 @@ function splitInline(s,minMid){
 }
 function takePoints(t){const m=t.match(/[(\[]\s*(\d{1,3})\s*点\s*[)\]]/);return m?{t:(t.slice(0,m.index)+t.slice(m.index+m[0].length)).trim(),p:+m[1]}:{t,p:null}}
 
-function parseLines(lines){
+function parseLines(lines,full){
   const model={title:'',desc:'',items:[]};let cur=null,key=null,defPts=null,started=false;
-  const newQ=(n,st,text)=>{const tp=takePoints(text);cur={type:'q',num:n,st,text:tp.t,opts:[],labs:[],optSt:null,ansRaw:null,points:tp.p??defPts};
+  const newQ=(n,st,text)=>{const tp=takePoints(text);cur={type:'q',num:n,st,text:tp.t,opts:[],labs:[],optSt:null,ansRaw:null,points:full?(tp.p??defPts):null};
     const sp=tp.t&&splitInline(tp.t,3);if(sp&&sp.stem){cur.text=sp.stem;sp.opts.forEach(o=>{cur.opts.push(o.text);cur.labs.push(o.lab)});cur.optSt='inline'}
     model.items.push(cur);started=true};
   for(const raw of lines){
-    const s=norm(raw);if(!s)continue;
-    if(key){const ps=[...s.matchAll(/(?:問|Q)?\s*\(?(\d{1,3})\)?\s*[.:、)]?\s*([^\s,、。]+)/gi)];
+    const s=norm(raw);if(!s||RX.junk.test(s)||RX.name.test(s))continue;
+    if(key){if(!full)continue;const ps=[...s.matchAll(/(?:問|Q)?\s*\(?(\d{1,3})\)?\s*[.:、)]?\s*([^\s,、。]+)/gi)];
       if(ps.length)ps.forEach(p=>key.push({n:+p[1],a:p[2]}));else{const cs=[...s.matchAll(/([①-⑳])\s*([^\s,、①-⑳]+)/g)];if(cs.length)cs.forEach(c=>key.push({n:CIRC.indexOf(c[1])+1,a:c[2]}));else key.push({n:null,a:s})}continue}
     if(started&&RX.key.test(s)){key=[];continue}
     let m;
-    if(cur&&(m=s.match(RX.ans))){cur.ansRaw=m[1].trim();continue}
-    if(cur&&(m=s.match(RX.pts))){cur.points=+m[1];continue}
+    if(cur&&(m=s.match(RX.ans))){if(full)cur.ansRaw=m[1].trim();continue}
+    if(cur&&(m=s.match(RX.pts))){if(full)cur.points=+m[1];continue}
     const inl=splitInline(s,99);
     if(inl&&cur&&!inl.stem&&(cur.opts.length===0||cur.optSt==='inline'||cur.optSt==='kana'||cur.optSt==='let')){inl.opts.forEach(o=>{cur.opts.push(o.text);cur.labs.push(o.lab)});cur.optSt='inline';continue}
     const c=classify(s);
@@ -291,10 +294,12 @@ function parseLines(lines){
       newQ(c.n,c.st,c.rest);continue;
     }
     if(c.k==='opt'&&cur){cur.opts.push(c.rest);cur.labs.push(c.lab);cur.optSt=/[ア-ソ]/.test(c.lab)?'kana':'let';continue}
+    if(!started&&!full)continue;
     if(!started&&!model.title){model.title=s;continue}
     if(!started&&!RX.head.test(s)&&!model.items.length){model.desc=model.desc?model.desc+' '+s:s;continue}
     if(cur&&cur.opts.length===0&&!RX.head.test(s)){cur.text=cur.text?cur.text+' '+s:s;continue}
     if(cur&&cur.opts.length>0&&!RX.head.test(s)&&cur.opts.length<2){cur.opts[cur.opts.length-1]+=' '+s;continue}
+    if(!full){cur=null;continue}
     const pm=s.match(/各\s*(\d{1,3})\s*点/);defPts=pm?+pm[1]:null;
     const last=model.items[model.items.length-1];
     if(last&&last.type==='h'&&!cur)last.text+=' '+s;else model.items.push({type:'h',text:s});
@@ -360,7 +365,7 @@ if(typeof module!=='undefined')module.exports={unzip,docxToLines,parseLines,buil
 {
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-let model=null;
+let model=null,fileTitle='';
 const SAMPLE=`1年英語 Unit5 確認テスト
 【1】正しい英文を選びなさい。（各2点）
 (1) 「私はサッカーが好きです」
@@ -385,12 +390,12 @@ const save=()=>{try{localStorage.setItem('w2f-model',JSON.stringify(model))}catc
 
 function load(m){model=m;$('title').value=m.title;$('desc').value=m.desc;$('s2').hidden=$('s3').hidden=false;render();save()}
 function parseText(){const t=$('src').value;if(!t.trim()){toast('問題の文章が空です');return}
-  const m=parseLines(t.split(/\r?\n/));load(m);
+  const m=parseLines(t.split(/\r?\n/),$('full').checked);if(!m.title)m.title=fileTitle||'テスト';load(m);
   const q=m.items.filter(i=>i.type==='q').length;$('loadmsg').textContent=q+'問を読み取りました';
   $('s2').scrollIntoView({behavior:'smooth'})}
 async function readFile(f){
   if(!f)return;if(!/\.docx$/i.test(f.name)){toast('.docx形式のWordファイルを選んでください（古い.docは「名前を付けて保存」で.docxに）');return}
-  try{const files=await unzip(await f.arrayBuffer());const lines=docxToLines(files);$('src').value=lines.filter((l,i,a)=>l.trim()||(i>0&&a[i-1].trim())).join('\n');$('loadmsg').textContent='「'+f.name+'」を読み込みました';parseText()}
+  try{const files=await unzip(await f.arrayBuffer());const lines=docxToLines(files);fileTitle=f.name.replace(/\.docx$/i,'');$('src').value=lines.filter((l,i,a)=>l.trim()||(i>0&&a[i-1].trim())).join('\n');$('loadmsg').textContent='「'+f.name+'」を読み込みました';parseText()}
   catch(e){toast(e.message||'読み込みに失敗しました')}
 }
 $('file').addEventListener('change',e=>{readFile(e.target.files[0]);e.target.value=''});
@@ -399,7 +404,7 @@ const dz=$('drop');
 ['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('over')}));
 dz.addEventListener('drop',e=>readFile(e.dataTransfer.files[0]));
 $('parse').onclick=parseText;
-$('sample').onclick=()=>{$('src').value=SAMPLE;parseText()};
+$('sample').onclick=()=>{fileTitle='';$('src').value=SAMPLE;parseText()};
 
 function render(){
   let n=0;const L='ABCDEFGHIJKLMNOP';
@@ -422,7 +427,7 @@ ${it.opts.length<2?'<div class="note">選択肢が2つ以上必要です</div>':
 function stats(){
   const qs=model.items.filter(i=>i.type==='q'),ch=qs.filter(q=>q.kind==='choice'),bad=ch.filter(q=>q.answer<0||q.opts.length<2).length,tot=qs.reduce((a,q)=>a+(+q.points||0),0);
   $('stats').innerHTML=`<span>全${qs.length}問</span><span>選択式 ${ch.length}</span><span>記述式 ${qs.length-ch.length}</span><span>合計 ${tot}点</span>${bad?`<span class="warn">正解未設定 ${bad}問</span>`:'<span style="color:var(--ok);font-weight:700">正解はすべて設定済み</span>'}`;
-  $('onlyBad').hidden=!bad;preview();
+  $('onlyBad').hidden=!bad;$('headwrap').hidden=!model.items.some(i=>i.type==='h');preview();
 }
 function preview(){$('preview').textContent=buildLines(model,opts()).map(l=>l.t).join('\n')}
 const opts=()=>({head:$('headmode').value,textAns:$('textans').checked});
