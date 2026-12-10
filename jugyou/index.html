@@ -324,24 +324,50 @@ async function upload(key, blob, mime, name, onp) {
 }
 async function delFile(key, f) { try { await fetch(API + '/v1beta/' + f.name, { method: 'DELETE', headers: { 'x-goog-api-key': key } }); } catch (e) {} }
 
+function jpErr(status, msg) {
+  if (status === 503 || status === 502 || status === 504) return 'Geminiが混み合っています（' + status + '）';
+  if (status === 500) return 'Gemini側で一時的なエラーが起きました（500）';
+  if (status === 429) return '利用回数の上限に達しました（429。無料枠は1分・1日あたりの回数に制限があります）';
+  if (status === 400 && /API key/i.test(msg)) return 'APIキーが正しくありません';
+  if (status === 403) return 'このAPIキーでは使えません（403）：' + msg;
+  if (status === 404) return 'モデルが見つかりません（404）。「保存してモデル一覧を更新」を押してください';
+  return status + ' ' + msg;
+}
+// 混雑（5xx）や回数制限（429）のときは待って再試行し、それでもだめなら別のモデルに切り替える
 async function generate(key, model, parts, schema, maxTok) {
-  const body = { contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', responseSchema: schema, maxOutputTokens: maxTok } };
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const r = await fetch(API + '/v1beta/' + model + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (r.ok) {
-      const j = await r.json();
-      const c = j.candidates && j.candidates[0];
-      if (!c) throw new Error('応答が空でした' + (j.promptFeedback ? '（' + JSON.stringify(j.promptFeedback) + '）' : ''));
-      const text = (c.content && c.content.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-      return { text, finish: c.finishReason };
+  const body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', responseSchema: schema, maxOutputTokens: maxTok } });
+  const others = Array.from($('model').options).map(o => o.value).filter(v => v !== model && /flash/.test(v)).slice(0, 2);
+  const models = [model, ...others];
+  let lastErr = '';
+  for (let mi = 0; mi < models.length; mi++) {
+    const m = models[mi];
+    if (mi > 0) log('  ' + model.replace('models/', '') + ' が使えないので、' + m.replace('models/', '') + ' に切り替えて続けます');
+    const waits = [15, 30, 60];
+    for (let attempt = 0; attempt <= waits.length; attempt++) {
+      let r;
+      try { r = await fetch(API + '/v1beta/' + m + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body }); }
+      catch (e) { r = { ok: false, status: 0 }; }
+      if (r.ok) {
+        const j = await r.json();
+        const c = j.candidates && j.candidates[0];
+        if (!c) throw new Error('応答が空でした' + (j.promptFeedback ? '（' + JSON.stringify(j.promptFeedback) + '）' : ''));
+        const text = (c.content && c.content.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+        return { text, finish: c.finishReason };
+      }
+      let msg = r.status ? '' : '通信が切れました';
+      if (r.status) { try { const j = await r.json(); msg = j.error && j.error.message || ''; } catch (e) {} }
+      lastErr = r.status ? jpErr(r.status, msg) : msg;
+      const retry = [0, 429, 500, 502, 503, 504].includes(r.status);
+      if (!retry) { const e = new Error(lastErr); e.fatal = true; throw e; }
+      if (r.status === 404) break;
+      if (attempt < waits.length) {
+        const w = r.status === 429 ? 60 : waits[attempt];
+        log('  ' + lastErr + '。' + w + '秒待ってやり直します（' + (attempt + 1) + '/' + waits.length + '）');
+        await sleep(w * 1000);
+      }
     }
-    if ([429, 500, 502, 503, 504].includes(r.status) && attempt < 4) {
-      const wait = r.status === 429 ? 45 : 10 * (attempt + 1);
-      log('  混み合っています（' + r.status + '）。' + wait + '秒待って再試行します');
-      await sleep(wait * 1000); continue;
-    }
-    throw new Error(await errText(r));
   }
+  throw new Error(lastErr);
 }
 function parseLoose(text) {
   try { return JSON.parse(text); } catch (e) {}
@@ -389,6 +415,13 @@ ${range ? `音声の ${range[0]} から ${range[1]} までの区間だけを` : 
 
 // ---------- 分析の実行 ----------
 async function prepare(f, base, onp) {
+  const ck = [f.name, f.size, f.lastModified, base].join('|');
+  if (prepCache.has(ck)) { log('  （前回取り出した音声を使います）'); return prepCache.get(ck); }
+  const pr = await prepareRaw(f, base, onp);
+  prepCache.set(ck, pr);
+  return pr;
+}
+async function prepareRaw(f, base, onp) {
   const kind = kindOf(f);
   if (!kind) throw new Error(f.name + '：この形式には対応していません。MP4・MOV・M4A・MP3・WAVなどにしてください');
   if (kind === 'ff') return prepareFF(f, base, onp);
@@ -414,6 +447,7 @@ async function prepare(f, base, onp) {
 
 // ffmpeg（ブラウザ版）で音声を16kHzモノラルにする。ファイルは丸ごと読み込まずに少しずつ読む
 let ffInst = null;
+const prepCache = new Map(), segCache = new WeakMap();
 async function getFF() {
   if (ffInst) return ffInst;
   log('  変換ソフト（ffmpeg、約30MB）を読み込んでいます。初回だけ少し時間がかかります');
@@ -477,12 +511,15 @@ async function prepareFF(f, base, onp) {
 }
 
 async function transcribe(jobs, key, model, ctx, p0, p1, uploaded, tag) {
-  const all = [], shared = new Map();
+  const all = [], shared = new Map(); let failed = 0;
   for (let i = 0; i < jobs.length; i++) {
     const j = jobs[i];
     const base = p0 + (p1 - p0) * i / jobs.length, span = (p1 - p0) / jobs.length;
     const a = j.win ? j.offset + j.win[0] : j.offset, b = j.win ? j.offset + j.win[1] : j.end;
     const label = `${tag}（${i + 1}/${jobs.length}：${Analysis.fmt(a)}〜${Analysis.fmt(b)}）`;
+    const wk = j.win ? j.win.join('-') : 'all', done = segCache.get(j.blob);
+    if (done && done[wk]) { log('書き起こし ' + label + ' → 前回の結果を使います'); all.push(...done[wk]); continue; }
+    try {
     let f = shared.get(j.blob);
     if (!f) {
       stage('音声を送っています' + label, base);
@@ -501,7 +538,15 @@ async function transcribe(jobs, key, model, ctx, p0, p1, uploaded, tag) {
     segs.forEach(g => { g.s += j.offset; g.e += j.offset; });
     log('  ' + segs.length + ' 件の発話');
     all.push(...segs);
+    if (!segCache.has(j.blob)) segCache.set(j.blob, {});
+    segCache.get(j.blob)[wk] = segs;
+    } catch (e) {
+      if (e.fatal) throw e;
+      failed++;
+      log('  ✕ この区間は失敗しました：' + e.message);
+    }
   }
+  if (failed) throw new Error(failed + ' 区間が失敗しました。少し時間をおいて、もう一度「分析を始める」を押してください（終わった区間は飛ばして、失敗したところからやり直します）');
   return all;
 }
 
