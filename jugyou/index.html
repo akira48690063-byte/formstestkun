@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>授業ふりかえり分析</title>
+<style>
+:root{--ink:#1f2933;--sub:#5f6b7a;--line:#dde3ea;--bg:#f6f8fa;--card:#fff;--T:#2f6fdf;--S:#e8833a;--SS:#3aa676;--O:#a0a8b3;--accent:#2f6fdf}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif;color:var(--ink);background:var(--bg);line-height:1.6}
+header{background:#1d3557;color:#fff;padding:18px 20px}
+header h1{margin:0;font-size:1.35rem}
+header p{margin:4px 0 0;opacity:.85;font-size:.9rem}
+main{max-width:1040px;margin:0 auto;padding:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px}
+h2{font-size:1.1rem;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+h2 .n{background:var(--accent);color:#fff;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-size:.85rem}
+h3{font-size:1rem;margin:18px 0 8px}
+label{font-weight:600;font-size:.92rem}
+input[type=text],input[type=password],select,textarea{width:100%;padding:8px 10px;border:1px solid #c5ced8;border-radius:6px;font:inherit;background:#fff}
+textarea{min-height:64px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:700px){.row{grid-template-columns:1fr}}
+button{font:inherit;padding:9px 16px;border-radius:6px;border:1px solid #c5ced8;background:#fff;cursor:pointer}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700;padding:11px 22px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.note{font-size:.85rem;color:var(--sub)}
+.warn{background:#fff7e6;border:1px solid #f3d28b;border-radius:6px;padding:8px 12px;font-size:.85rem}
+.drop{border:2px dashed #b8c4d2;border-radius:10px;padding:22px;text-align:center;background:#fafcff;cursor:pointer}
+.drop.over{background:#eaf2ff;border-color:var(--accent)}
+.drop b{font-size:1.05rem}
+#fileInfo{margin-top:8px;font-weight:600}
+.log{background:#0f1720;color:#d6e2f0;border-radius:6px;padding:10px 12px;font-family:ui-monospace,Consolas,monospace;font-size:.82rem;max-height:200px;overflow:auto;white-space:pre-wrap}
+.bar{height:10px;background:#e3e8ee;border-radius:5px;overflow:hidden;margin:8px 0}
+.bar>div{height:100%;background:var(--accent);width:0;transition:width .2s}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.card .k{font-size:.8rem;color:var(--sub)}
+.card .v{font-size:1.5rem;font-weight:700}
+.card .d{font-size:.78rem;color:var(--sub)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.82rem;margin:6px 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+canvas{width:100%;display:block}
+.hbar{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.88rem}
+.hbar span:first-child{width:150px;flex:none}
+.hbar .b{flex:1;background:#eef2f6;border-radius:4px;height:16px;overflow:hidden}
+.hbar .b div{height:100%;background:var(--T)}
+.hbar span:last-child{width:40px;text-align:right}
+table{width:100%;border-collapse:collapse;font-size:.88rem}
+th,td{border-bottom:1px solid var(--line);padding:6px 6px;text-align:left;vertical-align:top}
+th{background:#f1f4f8;position:sticky;top:0}
+.tbox{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.tm{font-family:ui-monospace,Consolas,monospace;color:var(--accent);cursor:pointer;white-space:nowrap;background:none;border:none;padding:0}
+.sp{font-weight:700;white-space:nowrap}
+.sp.T{color:var(--T)}.sp.S{color:var(--S)}.sp.SS{color:var(--SS)}.sp.OTHER{color:var(--O)}
+.tag{font-size:.75rem;border-radius:4px;padding:1px 6px;background:#eef2f6;white-space:nowrap}
+.tag.open_q{background:#e3f6ea}.tag.closed_q{background:#e8f0ff}.tag.instruction{background:#fff1e0}.tag.feedback{background:#fbe8f3}
+ul.fb{margin:4px 0 0;padding-left:1.3em}
+ul.fb li{margin:4px 0}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.hidden{display:none}
+details summary{cursor:pointer;font-weight:600}
+#player{width:100%;margin-top:8px}
+@media print{header,#setup,#runSec,.toolbar,#player{display:none!important}section{break-inside:avoid;border:none}.tbox{max-height:none;overflow:visible}}
+</style>
+</head>
+<body>
+<header>
+  <h1>授業ふりかえり分析</h1>
+  <p>授業の動画・音声から、文字起こしと発話の分析（教師と生徒の発話時間、英語の使用率、発問の種類、待ち時間など）を出します。</p>
+</header>
+<main>
+
+<section id="setup">
+  <h2><span class="n">1</span>Gemini APIキー（最初の1回だけ）</h2>
+  <details id="keyBox">
+    <summary>APIキーの設定・取得方法</summary>
+    <ol class="note">
+      <li><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio のAPIキーのページ</a>を開き、Googleアカウントでログインする</li>
+      <li>「APIキーを作成」を押し、表示されたキーをコピーして下に貼る</li>
+    </ol>
+    <div class="row">
+      <div><label for="key">APIキー</label><input id="key" type="password" autocomplete="off" placeholder="AIza..."></div>
+      <div><label for="model">使うモデル</label><select id="model"><option value="models/gemini-3.5-flash">gemini-3.5-flash</option></select></div>
+    </div>
+    <div class="toolbar"><button id="saveKey">保存してモデル一覧を更新</button><span id="keyMsg" class="note"></span></div>
+    <p class="note">キーはこのブラウザの中にだけ保存されます（どこにも送信されません。Googleとの通信にだけ使います）。</p>
+  </details>
+  <p class="warn">音声はGoogle（Gemini）に送られて処理されます。無料枠では、送った内容がGoogleのサービス改善に使われることがあります。生徒の個人情報が気になる場合は、AI Studioで課金を有効にした（有料枠の）キーを使ってください。書き起こしでは、生徒の名前を「〇〇」に置き換えるよう指示しています。</p>
+</section>
+
+<section id="runSec">
+  <h2><span class="n">2</span>授業の動画・音声を選ぶ</h2>
+  <div id="drop" class="drop">
+    <b>ここをクリックしてファイルを選ぶ</b>（ドラッグ＆ドロップもできます）<br>
+    <span class="note">MP4・MOV（スマホやビデオカメラの動画）、M4A・MP3・WAV・AAC など。数GBの動画でもOK</span>
+    <input id="file" type="file" accept="video/*,audio/*,.mp4,.mov,.m4a,.mp3,.wav,.aac,.m4v,.3gp,.flac,.ogg" class="hidden">
+  </div>
+  <div id="fileInfo"></div>
+  <details style="margin-top:8px">
+    <summary>OneDriveにあるファイルを選ぶには</summary>
+    <ul class="note">
+      <li><b>Windows：</b>ファイル選択画面の左側にある「OneDrive」を開いて選びます。雲マークのファイルは、選んだときにPCへダウンロードされます（数GBだと少し時間がかかります）。先にエクスプローラーで右クリック→「このデバイス上に常に保持する」にしておくと確実です。</li>
+      <li><b>Mac：</b>ファイル選択画面の左側「OneDrive」から選びます。</li>
+      <li><b>iPhone / iPad：</b>「ブラウズ」→「OneDrive」から選びます（OneDriveアプリが入っている必要があります）。大きい動画はPCでの利用がおすすめです。</li>
+    </ul>
+  </details>
+  <h3>授業の情報（任意・講評の質が上がります）</h3>
+  <textarea id="ctx" placeholder="例）中1英語 Unit 6 / 三人称単数現在形の導入。ねらい：家族や友達を紹介する英文を書ける"></textarea>
+  <div class="toolbar" style="margin-top:12px">
+    <button id="run" class="primary" disabled>分析を始める</button>
+    <button id="loadBtn">保存した結果を開く</button>
+    <input id="loadFile" type="file" accept=".json,application/json" class="hidden">
+  </div>
+  <div id="prog" class="hidden">
+    <div id="stage" style="font-weight:600"></div>
+    <div class="bar"><div id="pbar"></div></div>
+    <div id="log" class="log"></div>
+  </div>
+</section>
+
+<div id="result" class="hidden">
+  <section>
+    <h2>結果のまとめ <span id="rTitle" class="note" style="font-weight:400"></span></h2>
+    <div class="toolbar">
+      <button id="saveJson">結果を保存（あとで開けます）</button>
+      <button id="saveCsv">書き起こしをCSVで保存</button>
+      <button onclick="window.print()">印刷・PDF</button>
+    </div>
+    <div id="cards" class="cards"></div>
+    <p class="note">※時間は書き起こしのタイムスタンプからの計算なので目安です。待ち時間は秒単位の大まかな値です。</p>
+  </section>
+  <section>
+    <h2>授業の流れ（だれが話していたか）</h2>
+    <div class="legend"><span><i style="background:var(--T)"></i>教師</span><span><i style="background:var(--S)"></i>生徒（1人）</span><span><i style="background:var(--SS)"></i>生徒（一斉・ペア・グループ）</span><span><i style="background:var(--O)"></i>音源など</span><span><i style="background:#e3e8ee"></i>沈黙・作業</span></div>
+    <canvas id="tl" height="70"></canvas>
+    <p class="note" id="tlNote">帯をクリックすると、その時間の書き起こしに移動します。</p>
+    <audio id="player" controls class="hidden"></audio>
+    <h3>10分ごとの内訳</h3>
+    <canvas id="bins" height="200"></canvas>
+  </section>
+  <section>
+    <h2>教師の発話の種類</h2>
+    <div id="types"></div>
+  </section>
+  <section id="aiSec">
+    <h2>AIによる講評</h2>
+    <div id="ai"></div>
+  </section>
+  <section>
+    <h2>書き起こし</h2>
+    <div class="toolbar">
+      <select id="fSp" style="width:auto"><option value="">全員</option><option value="T">教師</option><option value="S">生徒（1人）</option><option value="SS">生徒（一斉・ペア等）</option></select>
+      <select id="fTy" style="width:auto"><option value="">すべての種類</option><option value="q">発問すべて</option><option value="open_q">開いた発問</option><option value="closed_q">閉じた発問</option><option value="instruction">指示</option><option value="explanation">説明</option><option value="feedback">フィードバック</option></select>
+      <input id="fTx" type="text" placeholder="ことばで検索" style="width:200px">
+    </div>
+    <div class="tbox"><table><thead><tr><th>時間</th><th>話者</th><th>種類</th><th>言語</th><th>発話</th></tr></thead><tbody id="tbody"></tbody></table></div>
+  </section>
+</div>
+</main>
+
+<script src="extract.js"></script>
+<script src="analysis.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const API = 'https://generativelanguage.googleapis.com';
+const CHUNK_SEC = 600;
+const SP = { T: '教師', S: '生徒', SS: '生徒(全体)', OTHER: '音源など' };
+const TY = { closed_q: '閉じた発問', open_q: '開いた発問', instruction: '指示', explanation: '説明', feedback: 'フィードバック', response: '応答', other: 'その他' };
+const LG = { en: '英', ja: '日', mix: '混' };
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+let file = null, result = null, audioUrl = null;
+
+// ---------- 設定 ----------
+$('key').value = store.get('jb_key') || '';
+$('ctx').value = store.get('jb_ctx') || '';
+if (!$('key').value) $('keyBox').open = true;
+const savedModel = store.get('jb_model');
+if (savedModel) { $('model').innerHTML = `<option value="${savedModel}">${savedModel.replace('models/', '')}</option>`; }
+$('model').onchange = () => store.set('jb_model', $('model').value);
+$('ctx').oninput = () => store.set('jb_ctx', $('ctx').value);
+$('key').oninput = () => { store.set('jb_key', $('key').value.trim()); updateRun(); };
+
+$('saveKey').onclick = async () => {
+  const k = $('key').value.trim();
+  store.set('jb_key', k);
+  $('keyMsg').textContent = '確認中…';
+  try {
+    const r = await fetch(API + '/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': k } });
+    if (!r.ok) throw new Error(await errText(r));
+    const j = await r.json();
+    const ms = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name) && !/(image|tts|live|embedding|audio|robotics|computer)/.test(m.name));
+    const ver = n => { const m = n.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
+    const score = n => ver(n) * 10 + (/flash$/.test(n) ? 3 : /flash/.test(n) && !/lite/.test(n) ? 2 : /pro/.test(n) ? 1 : 0) - (/(preview|exp)/.test(n) ? 0.5 : 0);
+    ms.sort((a, b) => score(b.name) - score(a.name));
+    const cur = store.get('jb_model');
+    $('model').innerHTML = ms.map(m => `<option value="${m.name}">${m.name.replace('models/', '')}</option>`).join('');
+    if (cur && ms.some(m => m.name === cur)) $('model').value = cur;
+    store.set('jb_model', $('model').value);
+    $('keyMsg').textContent = '保存しました（使えるモデル ' + ms.length + ' 件）';
+  } catch (e) { $('keyMsg').textContent = 'キーを確認できませんでした：' + e.message; }
+  updateRun();
+};
+
+// ---------- ファイル選択 ----------
+const drop = $('drop');
+drop.onclick = () => $('file').click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); };
+$('file').onchange = e => { if (e.target.files[0]) setFile(e.target.files[0]); };
+function setFile(f) {
+  file = f;
+  $('fileInfo').textContent = '選んだファイル：' + f.name + '（' + mb(f.size) + '）';
+  updateRun();
+}
+function updateRun() { $('run').disabled = !(file && $('key').value.trim()); }
+function mb(n) { return n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'; }
+
+// ---------- 進行表示 ----------
+function stage(t, p) { $('stage').textContent = t; if (p != null) $('pbar').style.width = Math.round(p * 100) + '%'; }
+function log(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function errText(r) { let t = ''; try { const j = await r.json(); t = j.error && j.error.message || JSON.stringify(j); } catch (e) { t = r.statusText; } return r.status + ' ' + t; }
+
+// ---------- 音声の準備 ----------
+function kindOf(f) {
+  const n = f.name.toLowerCase();
+  if (/\.(mp4|mov|m4v|m4a|3gp|qt)$/.test(n)) return 'mp4';
+  if (/\.mp3$/.test(n)) return 'audio/mp3';
+  if (/\.wav$/.test(n)) return 'audio/wav';
+  if (/\.aac$/.test(n)) return 'audio/aac';
+  if (/\.flac$/.test(n)) return 'audio/flac';
+  if (/\.(ogg|oga|opus)$/.test(n)) return 'audio/ogg';
+  if (/\.(aif|aiff)$/.test(n)) return 'audio/aiff';
+  if (/^video\//.test(f.type) || /^audio\/(mp4|x-m4a)/.test(f.type)) return 'mp4';
+  return null;
+}
+// ADTSの音声を指定秒数ごとに分ける
+function splitAdts(parts, sampleRate, sec) {
+  const per = Math.round(sec * sampleRate / 1024);
+  const chunks = []; let cur = [], n = 0, total = 0, startFrame = 0;
+  for (const buf of parts) {
+    let p = 0, from = 0;
+    while (p + 7 <= buf.length) {
+      const fl = ((buf[p + 3] & 3) << 11) | (buf[p + 4] << 3) | (buf[p + 5] >> 5);
+      if (fl < 7) break;
+      p += fl; n++; total++;
+      if (n >= per) {
+        cur.push(buf.subarray(from, p)); from = p;
+        chunks.push({ blob: new Blob(cur, { type: 'audio/aac' }), start: startFrame * 1024 / sampleRate, end: total * 1024 / sampleRate });
+        cur = []; n = 0; startFrame = total;
+      }
+    }
+    if (from < buf.length) cur.push(buf.subarray(from));
+  }
+  if (n > 0) {
+    const last = { blob: new Blob(cur, { type: 'audio/aac' }), start: startFrame * 1024 / sampleRate, end: total * 1024 / sampleRate };
+    // 2分未満の残りは前の区間につなげる
+    if (chunks.length && n < per / 5) {
+      const prev = chunks.pop();
+      chunks.push({ blob: new Blob([prev.blob, last.blob], { type: 'audio/aac' }), start: prev.start, end: last.end });
+    } else chunks.push(last);
+  }
+  return chunks;
+}
+function mediaDuration(f) {
+  return new Promise(res => {
+    const a = document.createElement('audio');
+    a.preload = 'metadata';
+    a.onloadedmetadata = () => { const d = a.duration; URL.revokeObjectURL(a.src); res(isFinite(d) ? d : null); };
+    a.onerror = () => res(null);
+    a.src = URL.createObjectURL(f);
+  });
+}
+
+// ---------- Gemini ----------
+async function upload(key, blob, mime, name, onp) {
+  const r = await fetch(API + '/upload/v1beta/files', {
+    method: 'POST',
+    headers: { 'x-goog-api-key': key, 'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start', 'X-Goog-Upload-Header-Content-Length': String(blob.size), 'X-Goog-Upload-Header-Content-Type': mime, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ file: { display_name: name } })
+  });
+  if (!r.ok) throw new Error('アップロード開始に失敗：' + await errText(r));
+  const url = r.headers.get('x-goog-upload-url');
+  if (!url) throw new Error('アップロード先を取得できませんでした');
+  const f = await new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', url);
+    x.setRequestHeader('X-Goog-Upload-Command', 'upload, finalize');
+    x.setRequestHeader('X-Goog-Upload-Offset', '0');
+    x.upload.onprogress = e => { if (e.lengthComputable && onp) onp(e.loaded / e.total); };
+    x.onload = () => { try { if (x.status >= 300) throw new Error(x.status + ' ' + x.responseText.slice(0, 200)); res(JSON.parse(x.responseText).file); } catch (e) { rej(e); } };
+    x.onerror = () => rej(new Error('アップロード中に通信が切れました'));
+    x.send(blob);
+  });
+  for (let i = 0; i < 120 && f.state !== 'ACTIVE'; i++) {
+    if (f.state === 'FAILED') throw new Error('Gemini側でファイルの処理に失敗しました');
+    await sleep(2000);
+    const g = await fetch(API + '/v1beta/' + f.name, { headers: { 'x-goog-api-key': key } });
+    if (g.ok) Object.assign(f, await g.json());
+  }
+  return f;
+}
+async function delFile(key, f) { try { await fetch(API + '/v1beta/' + f.name, { method: 'DELETE', headers: { 'x-goog-api-key': key } }); } catch (e) {} }
+
+async function generate(key, model, parts, schema, maxTok) {
+  const body = { contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', responseSchema: schema, maxOutputTokens: maxTok } };
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const r = await fetch(API + '/v1beta/' + model + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.ok) {
+      const j = await r.json();
+      const c = j.candidates && j.candidates[0];
+      if (!c) throw new Error('応答が空でした' + (j.promptFeedback ? '（' + JSON.stringify(j.promptFeedback) + '）' : ''));
+      const text = (c.content && c.content.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+      return { text, finish: c.finishReason };
+    }
+    if ([429, 500, 502, 503, 504].includes(r.status) && attempt < 4) {
+      const wait = r.status === 429 ? 45 : 10 * (attempt + 1);
+      log('  混み合っています（' + r.status + '）。' + wait + '秒待って再試行します');
+      await sleep(wait * 1000); continue;
+    }
+    throw new Error(await errText(r));
+  }
+}
+function parseLoose(text) {
+  try { return JSON.parse(text); } catch (e) {}
+  const i = text.lastIndexOf('},');
+  if (i > 0) { try { return JSON.parse(text.slice(0, i + 1) + ']}'); } catch (e) {} }
+  const k = text.lastIndexOf('}');
+  if (k > 0) { try { return JSON.parse(text.slice(0, k + 1) + ']}'); } catch (e) {} }
+  return null;
+}
+
+const SEG_SCHEMA = {
+  type: 'OBJECT', properties: {
+    segments: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+      start: { type: 'STRING' }, end: { type: 'STRING' },
+      speaker: { type: 'STRING', enum: ['T', 'S', 'SS', 'OTHER'] },
+      lang: { type: 'STRING', enum: ['en', 'ja', 'mix'] },
+      type: { type: 'STRING', enum: ['closed_q', 'open_q', 'instruction', 'explanation', 'feedback', 'response', 'other'] },
+      text: { type: 'STRING' } },
+      required: ['start', 'end', 'speaker', 'lang', 'type', 'text'], propertyOrdering: ['start', 'end', 'speaker', 'lang', 'type', 'text'] } } },
+  required: ['segments']
+};
+const SUM_SCHEMA = {
+  type: 'OBJECT', properties: {
+    phases: { type: 'ARRAY', items: { type: 'OBJECT', properties: { start: { type: 'STRING' }, end: { type: 'STRING' }, name: { type: 'STRING' }, note: { type: 'STRING' } }, required: ['start', 'end', 'name', 'note'], propertyOrdering: ['start', 'end', 'name', 'note'] } },
+    good: { type: 'ARRAY', items: { type: 'STRING' } },
+    improve: { type: 'ARRAY', items: { type: 'STRING' } },
+    overall: { type: 'STRING' } },
+  required: ['phases', 'good', 'improve', 'overall'], propertyOrdering: ['phases', 'good', 'improve', 'overall']
+};
+function segPrompt(ctx, range) {
+  return `これは日本の中学校の英語の授業を録音した音声です。${ctx ? '授業の情報：' + ctx : ''}
+${range ? `音声の ${range[0]} から ${range[1]} までの区間だけを` : '音声の最初から最後までを'}、話者が変わるところや意味の切れ目で区切って書き起こしてください。
+
+ルール
+- speaker：T＝教師、S＝生徒1人、SS＝複数の生徒（一斉に答える・音読する、ペアやグループで話している）、OTHER＝教科書の音源・動画・放送など人以外の音声
+- start / end：音声の先頭からの経過時間を MM:SS（1時間以上なら H:MM:SS）で書く
+- lang：en＝英語、ja＝日本語、mix＝英語と日本語が混ざっている
+- type：教師の発話は closed_q（答えが1つに決まる発問）、open_q（考え・理由・経験などを問う発問）、instruction（指示）、explanation（説明）、feedback（ほめる・評価する・言い直させる）、other のどれか。生徒の発話は response（教師への応答）か other
+- 1つの区切りは長くても30秒程度にする
+- ペア・グループ活動などで多くの生徒が同時に話している時間は1つにまとめ、speaker を SS、text を「（ペア活動）」「（グループ活動）」「（一斉音読）」のように書く
+- 沈黙や個人作業の時間は出力しない
+- 聞き取れない部分は「（不明）」と書く。生徒の名前は「〇〇」に置き換える
+- 聞こえていない発話を推測で作らない`;
+}
+
+// ---------- 分析の実行 ----------
+$('run').onclick = async () => {
+  const key = $('key').value.trim(), model = $('model').value, ctx = $('ctx').value.trim();
+  $('run').disabled = true; $('prog').classList.remove('hidden'); $('log').textContent = '';
+  const uploaded = [];
+  try {
+    const kind = kindOf(file);
+    if (!kind) throw new Error('この形式のファイルには対応していません。MP4・MOV・M4A・MP3・WAVなどにしてください');
+    let jobs = [], duration = null, fullBlob = null;
+    if (kind === 'mp4') {
+      stage('動画から音声を取り出しています…', 0);
+      log('音声の取り出し開始：' + file.name);
+      const x = await AacExtract.extractAac(AacExtract.fileReader(file), p => stage('動画から音声を取り出しています… ' + Math.round(p * 100) + '%', p * 0.15));
+      duration = x.duration;
+      log('音声：' + Analysis.fmt(duration) + '、' + mb(x.bytes) + '（' + x.sampleRate + 'Hz）');
+      fullBlob = new Blob(x.parts, { type: 'audio/aac' });
+      const chunks = splitAdts(x.parts, x.sampleRate, CHUNK_SEC);
+      jobs = chunks.map(c => ({ blob: c.blob, mime: 'audio/aac', offset: c.start, end: c.end }));
+    } else {
+      if (file.size > 1.9e9) throw new Error('音声ファイルが大きすぎます（2GBまで）');
+      duration = await mediaDuration(file);
+      fullBlob = file;
+      log('音声ファイル：' + (duration ? Analysis.fmt(duration) : '長さ不明') + '、' + mb(file.size));
+      const n = duration ? Math.max(1, Math.round(duration / CHUNK_SEC)) : 1;
+      for (let i = 0; i < n; i++) jobs.push({ blob: file, mime: kind, offset: 0, win: n > 1 ? [i * CHUNK_SEC, i === n - 1 ? duration : (i + 1) * CHUNK_SEC] : null, end: duration });
+    }
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    audioUrl = URL.createObjectURL(fullBlob);
+
+    const all = []; let shared = null;
+    for (let i = 0; i < jobs.length; i++) {
+      const j = jobs[i];
+      const base = 0.15 + 0.75 * i / jobs.length, span = 0.75 / jobs.length;
+      const label = `（${i + 1}/${jobs.length}：${Analysis.fmt(j.win ? j.win[0] : j.offset)}〜${Analysis.fmt(j.win ? j.win[1] : j.end)}）`;
+      let f;
+      if (j.blob === file && shared) f = shared;
+      else {
+        stage('音声を送っています' + label, base);
+        f = await upload(key, j.blob, j.mime, 'lesson-' + i, p => stage('音声を送っています' + label + ' ' + Math.round(p * 100) + '%', base + span * 0.3 * p));
+        uploaded.push(f);
+        if (j.blob === file) shared = f;
+      }
+      stage('書き起こしています' + label, base + span * 0.35);
+      log('書き起こし ' + label);
+      const range = j.win ? [Analysis.fmt(j.win[0]), Analysis.fmt(j.win[1])] : null;
+      const out = await generate(key, model, [{ fileData: { mimeType: f.mimeType || j.mime, fileUri: f.uri } }, { text: segPrompt(ctx, range) }], SEG_SCHEMA, 32768);
+      const obj = parseLoose(out.text);
+      if (!obj) { log('  ⚠ この区間の結果を読み取れませんでした'); continue; }
+      if (out.finish && out.finish !== 'STOP') log('  ⚠ 途中で打ち切られた可能性があります（' + out.finish + '）');
+      let segs = Analysis.normalize(obj.segments, j.win ? j.win[0] : null, j.win ? j.win[1] + 5 : null);
+      segs.forEach(g => { g.s += j.offset; g.e += j.offset; });
+      log('  ' + segs.length + ' 件の発話');
+      all.push(...segs);
+    }
+    if (!all.length) throw new Error('書き起こしが1件も得られませんでした');
+    const segs = Analysis.merge(all);
+    const st = Analysis.stats(segs, duration);
+
+    stage('講評をまとめています…', 0.92);
+    log('講評の作成');
+    let summary = null;
+    try {
+      const lines = segs.map(g => `[${Analysis.fmt(g.s)}] ${g.speaker}/${g.lang}/${g.type}: ${g.text.slice(0, 140)}`).join('\n').slice(0, 120000);
+      const facts = `授業時間 ${Analysis.fmt(st.duration)}、教師の発話 ${pct(st.teacherRatio)}、生徒の発話 ${pct(st.studentRatio)}、教師の英語使用率 ${pct(st.teacherEn)}、発問 ${st.questions} 回（開いた発問 ${st.types.open_q} 回）、平均待ち時間 ${st.avgWait == null ? '不明' : st.avgWait.toFixed(1) + '秒'}、教師が続けて話した最長時間 ${Analysis.fmt(st.longest.len)}（${Analysis.fmt(st.longest.at)}〜）`;
+      const p = `あなたは中学校英語の授業研究に詳しい指導主事です。次の授業の書き起こしと数値をもとに、授業者本人へのふりかえりを書いてください。
+${ctx ? '授業の情報：' + ctx + '\n' : ''}数値：${facts}
+- phases：授業の流れを活動ごとに区切る（start/end は MM:SS、name は活動名、note はその活動の様子を1文で）
+- good：よかった点を3〜5つ。必ず時刻と具体的な発話を根拠に書く
+- improve：改善できる点を3〜5つ。時刻と具体的な発話を根拠にし、「代わりにこう言う」「こうする」という具体案を添える
+- overall：全体の講評を3〜4文で
+- 文体は「です・ます」。抽象的な言い方は避け、明日の授業で使える具体的な内容にする
+
+書き起こし（[時刻] 話者/言語/種類: 発話）
+${lines}`;
+      const out = await generate(key, model, [{ text: p }], SUM_SCHEMA, 16384);
+      summary = parseLoose(out.text);
+    } catch (e) { log('  ⚠ 講評は作れませんでした：' + e.message); }
+
+    result = { version: 1, fileName: file.name, createdAt: new Date().toISOString(), model, ctx, duration: st.duration, segments: segs, summary };
+    stage('完了しました', 1);
+    log('完了');
+    render(result);
+  } catch (e) {
+    stage('エラー：' + e.message, null);
+    log('エラー：' + e.message);
+    if (/moov|fragmented|形式|AAC|esds|トラック/.test(e.message)) log('→ この動画は直接読めません。VLCなどで MP3 にしてから選んでください。');
+  } finally {
+    for (const f of uploaded) delFile(key, f);
+    $('run').disabled = false;
+  }
+};
+function pct(x) { return x == null ? '—' : Math.round(x * 100) + '%'; }
+
+// ---------- 表示 ----------
+function render(r) {
+  const segs = r.segments, st = Analysis.stats(segs, r.duration);
+  $('result').classList.remove('hidden');
+  $('rTitle').textContent = r.fileName + ' / ' + new Date(r.createdAt).toLocaleString('ja-JP');
+  const card = (k, v, d) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d || ''}</div></div>`;
+  $('cards').innerHTML = [
+    card('授業の長さ', Analysis.fmt(st.duration), '発話 ' + segs.length + ' 件'),
+    card('教師が話していた時間', pct(st.teacherRatio), Analysis.fmt(st.cnt.T) + '（授業全体に対して）'),
+    card('生徒が話していた時間', pct(st.studentRatio), '1人 ' + Analysis.fmt(st.cnt.S) + ' ／ 全体・ペア ' + Analysis.fmt(st.cnt.SS)),
+    card('話していた時間のうち教師', pct(st.talkShareTeacher), '残りが生徒'),
+    card('教師の英語使用率', pct(st.teacherEn), '時間で計算（混在は半分）'),
+    card('生徒の英語使用率', pct(st.studentEn), '活動まとめの行は除く'),
+    card('発問の回数', st.questions + ' 回', '開いた発問 ' + st.types.open_q + ' 回（' + pct(st.openRatio) + '）'),
+    card('発問後の平均待ち時間', st.avgWait == null ? '—' : st.avgWait.toFixed(1) + ' 秒', '生徒が答えた ' + st.waits.length + ' 回の平均'),
+    card('指示の回数', st.types.instruction + ' 回', ''),
+    card('教師が続けて話した最長', Analysis.fmt(st.longest.len), Analysis.fmt(st.longest.at) + ' から'),
+    card('生徒1人の発言', st.studentUtter + ' 回', '')
+  ].join('');
+  drawTimeline(st);
+  drawBins(st);
+  const maxT = Math.max(1, ...Object.values(st.types));
+  $('types').innerHTML = Object.entries(st.types).map(([k, v]) => `<div class="hbar"><span>${TY[k]}</span><span class="b"><div style="width:${v / maxT * 100}%"></div></span><span>${v}</span></div>`).join('');
+  renderAi(r.summary);
+  renderTable();
+  if (audioUrl) { $('player').src = audioUrl; $('player').classList.remove('hidden'); $('tlNote').textContent = '帯をクリックすると、その時間の書き起こしに移動して音声を再生します。'; }
+  else $('player').classList.add('hidden');
+  $('result').scrollIntoView({ behavior: 'smooth' });
+}
+const COL = { T: '#2f6fdf', S: '#e8833a', SS: '#3aa676', OTHER: '#a0a8b3' };
+function fitCanvas(c) { const w = c.clientWidth, h = c.height; const dpr = window.devicePixelRatio || 1; c.width = w * dpr; c.height = h * dpr; c.style.height = h + 'px'; const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); c.dataset.h = h; return { x, w, h }; }
+function drawTimeline(st) {
+  const c = $('tl'); c.height = 70; const { x, w } = fitCanvas(c);
+  x.fillStyle = '#e3e8ee'; x.fillRect(0, 0, w, 44);
+  for (let t = 0; t < st.duration; t++) { const v = st.sec[t]; if (!v) continue; x.fillStyle = COL[v]; x.fillRect(t / st.duration * w, 0, Math.max(1, w / st.duration + 0.5), 44); }
+  x.fillStyle = '#5f6b7a'; x.font = '11px sans-serif';
+  const step = st.duration > 3600 ? 600 : 300;
+  for (let t = 0; t <= st.duration; t += step) { const px = t / st.duration * w; x.fillRect(px, 44, 1, 5); x.fillText(Analysis.fmt(t), Math.min(px + 2, w - 34), 62); }
+  c.onclick = e => { const t = (e.offsetX / c.clientWidth) * st.duration; jumpTo(t); };
+}
+function drawBins(st) {
+  const c = $('bins'); c.height = 200; const { x, w, h } = fitCanvas(c);
+  const n = st.bins.length, bw = Math.min(90, (w - 40) / n - 10), top = 10, bh = h - 40;
+  x.font = '11px sans-serif';
+  st.bins.forEach((b, i) => {
+    const tot = Object.values(b).reduce((a, v) => a + v, 0) || 1;
+    let y = top + bh; const px = 40 + i * (bw + 10);
+    for (const k of ['T', 'S', 'SS', 'OTHER', 'none']) { const hh = b[k] / tot * bh; x.fillStyle = k === 'none' ? '#e3e8ee' : COL[k]; x.fillRect(px, y - hh, bw, hh); y -= hh; }
+    x.fillStyle = '#fff'; const tp = Math.round(b.T / tot * 100); if (b.T / tot * bh > 14) x.fillText('教師' + tp + '%', px + 3, top + bh - 4);
+    x.fillStyle = '#5f6b7a'; x.fillText(Analysis.fmt(i * 600) + '〜', px, h - 14);
+  });
+  x.fillStyle = '#5f6b7a'; x.fillText('100%', 2, top + 8); x.fillText('0%', 12, top + bh);
+}
+function renderAi(s) {
+  if (!s) { $('ai').innerHTML = '<p class="note">講評は作成できませんでした。</p>'; return; }
+  const esc = t => String(t || '').replace(/[&<>]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]));
+  $('ai').innerHTML = `<h3>授業の流れ</h3><table><thead><tr><th>時間</th><th>活動</th><th>様子</th></tr></thead><tbody>${(s.phases || []).map(p => `<tr><td><button class="tm" data-t="${Analysis.toSec(p.start)}">${esc(p.start)}</button>〜${esc(p.end)}</td><td>${esc(p.name)}</td><td>${esc(p.note)}</td></tr>`).join('')}</tbody></table>
+  <h3>よかった点</h3><ul class="fb">${(s.good || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+  <h3>改善できる点</h3><ul class="fb">${(s.improve || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+  <h3>全体の講評</h3><p>${esc(s.overall)}</p>`;
+  $('ai').querySelectorAll('.tm').forEach(b => b.onclick = () => jumpTo(+b.dataset.t));
+}
+function renderTable() {
+  const sp = $('fSp').value, ty = $('fTy').value, tx = $('fTx').value.trim();
+  const esc = t => t.replace(/[&<>]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]));
+  const rows = result.segments.map((g, i) => ({ g, i })).filter(({ g }) => (!sp || g.speaker === sp) && (!ty || (ty === 'q' ? /_q$/.test(g.type) : g.type === ty)) && (!tx || g.text.includes(tx)));
+  $('tbody').innerHTML = rows.map(({ g, i }) => `<tr id="r${i}"><td><button class="tm" data-t="${g.s}">${Analysis.fmt(g.s)}</button></td><td class="sp ${g.speaker}">${SP[g.speaker] || g.speaker}</td><td><span class="tag ${g.type}">${TY[g.type] || g.type}</span></td><td>${LG[g.lang] || ''}</td><td>${esc(g.text)}</td></tr>`).join('');
+  $('tbody').querySelectorAll('.tm').forEach(b => b.onclick = () => play(+b.dataset.t));
+}
+['fSp', 'fTy'].forEach(id => $(id).onchange = renderTable);
+$('fTx').oninput = renderTable;
+function play(t) { const p = $('player'); if (audioUrl && p.src) { p.currentTime = Math.max(0, t - 1); p.play().catch(() => {}); } }
+function jumpTo(t) {
+  $('fSp').value = ''; $('fTy').value = ''; $('fTx').value = ''; renderTable();
+  let best = 0; result.segments.forEach((g, i) => { if (g.s <= t + 1) best = i; });
+  const row = $('r' + best); if (row) { row.scrollIntoView({ block: 'center', behavior: 'smooth' }); row.style.background = '#fff6cc'; setTimeout(() => row.style.background = '', 1500); }
+  play(t);
+}
+let rsz; window.addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if (result && !$('result').classList.contains('hidden')) { const st = Analysis.stats(result.segments, result.duration); drawTimeline(st); drawBins(st); } }, 200); });
+
+// ---------- 保存・読み込み ----------
+function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+const baseName = () => (result.fileName || 'jugyou').replace(/\.[^.]+$/, '');
+$('saveJson').onclick = () => download(baseName() + '_分析.json', new Blob([JSON.stringify(result, null, 1)], { type: 'application/json' }));
+$('saveCsv').onclick = () => {
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const csv = '﻿' + ['開始,終了,話者,種類,言語,発話'].concat(result.segments.map(g => [Analysis.fmt(g.s), Analysis.fmt(g.e), SP[g.speaker], TY[g.type], LG[g.lang], g.text].map(q).join(','))).join('\r\n');
+  download(baseName() + '_書き起こし.csv', new Blob([csv], { type: 'text/csv' }));
+};
+$('loadBtn').onclick = () => $('loadFile').click();
+$('loadFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const r = JSON.parse(await f.text());
+    if (!r.segments) throw new Error('形式が違います');
+    result = r; if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+    render(r);
+  } catch (err) { alert('読み込めませんでした：' + err.message); }
+  e.target.value = '';
+};
+updateRun();
+</script>
+</body>
+</html>
