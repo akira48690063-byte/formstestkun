@@ -93,8 +93,8 @@ details summary{cursor:pointer;font-weight:600}
   <h2><span class="n">2</span>授業の動画・音声を選ぶ</h2>
   <div id="drop" class="drop">
     <b>ここをクリックしてファイルを選ぶ</b>（複数まとめて選べます。ドラッグ＆ドロップもOK）<br>
-    <span class="note">MP4・MOV（スマホやビデオカメラの動画）、M4A・MP3・WAV・AAC など。数GBの動画でもOK</span>
-    <input id="file" type="file" accept="video/*,audio/*,.mp4,.mov,.m4a,.mp3,.wav,.aac,.m4v,.3gp,.flac,.ogg" class="hidden" multiple>
+    <span class="note">MP4・MOV（スマホ）、MTS（ビデオカメラ）、AVI・MKV・MPG、M4A・MP3・WAV など。数GBの動画でもOK</span>
+    <input id="file" type="file" accept="video/*,audio/*,.mp4,.mov,.m4a,.mp3,.wav,.aac,.m4v,.3gp,.flac,.ogg,.mts,.m2ts,.ts,.avi,.mkv,.wmv,.mpg,.mpeg,.webm,.mod,.tod,.vob,.flv" class="hidden" multiple>
   </div>
   <div id="fileInfo"></div>
   <div id="modeBox" class="hidden" style="margin-top:6px">
@@ -246,7 +246,9 @@ function kindOf(f) {
   if (/\.flac$/.test(n)) return 'audio/flac';
   if (/\.(ogg|oga|opus)$/.test(n)) return 'audio/ogg';
   if (/\.(aif|aiff)$/.test(n)) return 'audio/aiff';
-  if (/^video\//.test(f.type) || /^audio\/(mp4|x-m4a)/.test(f.type)) return 'mp4';
+  if (/\.(mts|m2ts|ts|avi|mkv|wmv|mpg|mpeg|webm|mod|tod|vob|flv|3g2|wma|amr)$/.test(n)) return 'ff';
+  if (/^audio\/(mp4|x-m4a)/.test(f.type)) return 'mp4';
+  if (/^(video|audio)\//.test(f.type)) return 'ff';
   return null;
 }
 // ADTSの音声を指定秒数ごとに分ける
@@ -384,8 +386,14 @@ ${range ? `音声の ${range[0]} から ${range[1]} までの区間だけを` : 
 async function prepare(f, base, onp) {
   const kind = kindOf(f);
   if (!kind) throw new Error(f.name + '：この形式には対応していません。MP4・MOV・M4A・MP3・WAVなどにしてください');
+  if (kind === 'ff') return prepareFF(f, base, onp);
   if (kind === 'mp4') {
-    const x = await AacExtract.extractAac(AacExtract.fileReader(f), onp);
+    let x;
+    try { x = await AacExtract.extractAac(AacExtract.fileReader(f), onp); }
+    catch (e) {
+      log('  そのままでは読めなかったので、ffmpegで読み直します（' + e.message + '）');
+      return prepareFF(f, base, onp);
+    }
     const blob = new Blob(x.parts, { type: 'audio/aac' });
     const chunks = splitAdts(x.parts, x.sampleRate, CHUNK_SEC);
     return { duration: x.duration, info: mb(x.bytes) + '（' + x.sampleRate + 'Hz）', audio: { url: URL.createObjectURL(blob), offset: base },
@@ -397,6 +405,58 @@ async function prepare(f, base, onp) {
   const jobs = [];
   for (let i = 0; i < n; i++) jobs.push({ blob: f, mime: kind, offset: base, win: n > 1 ? [i * CHUNK_SEC, i === n - 1 ? d : (i + 1) * CHUNK_SEC] : null, end: base + d });
   return { duration: d, info: mb(f.size), audio: { url: URL.createObjectURL(f), offset: base }, jobs };
+}
+
+// ffmpeg（ブラウザ版）で音声を16kHzモノラルにする。ファイルは丸ごと読み込まずに少しずつ読む
+let ffInst = null;
+async function getFF() {
+  if (ffInst) return ffInst;
+  log('  変換ソフト（ffmpeg、約30MB）を読み込んでいます。初回だけ少し時間がかかります');
+  const { FFmpeg } = await import('./ffmpeg/esm/index.js');
+  const ff = new FFmpeg();
+  const lines = [];
+  ff.on('log', ({ message }) => { lines.push(message); if (lines.length > 30) lines.shift(); });
+  ff.lastLog = lines;
+  await ff.load({ coreURL: new URL('ffmpeg/core/ffmpeg-core.js', location.href).href, wasmURL: new URL('ffmpeg/core/ffmpeg-core.wasm', location.href).href });
+  ffInst = ff;
+  return ff;
+}
+function wavBlob(pcm, rate) {
+  const h = new DataView(new ArrayBuffer(44));
+  const w = (o, t) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); h.setUint32(4, 36 + pcm.length, true); w(8, 'WAVE'); w(12, 'fmt ');
+  h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, rate, true);
+  h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, pcm.length, true);
+  return new Blob([h.buffer, pcm], { type: 'audio/wav' });
+}
+async function prepareFF(f, base, onp) {
+  if (f.size > 2.1e9) throw new Error(f.name + '：この形式は2GBまでです。2GBを超える場合はVLCなどでMP3にしてください');
+  const ff = await getFF();
+  const RATE = 16000, dir = '/in' + Date.now();
+  const prog = ({ progress }) => { if (onp && progress >= 0 && progress <= 1) onp(progress); };
+  ff.on('progress', prog);
+  try {
+    await ff.createDir(dir);
+    await ff.mount('WORKERFS', { files: [f] }, dir);
+    const ret = await ff.exec(['-nostdin', '-i', dir + '/' + f.name, '-vn', '-sn', '-dn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', '/out.pcm']);
+    let pcm = null;
+    try { pcm = await ff.readFile('/out.pcm'); } catch (e) {}
+    if (!pcm || pcm.length < RATE * 2) throw new Error(f.name + '：音声を取り出せませんでした（' + (ff.lastLog.filter(l => /error|invalid|no such|not/i.test(l)).slice(-2).join(' / ') || 'ffmpeg ' + ret) + '）');
+    try { await ff.deleteFile('/out.pcm'); } catch (e) {}
+    if (onp) onp(1);
+    const duration = pcm.length / (RATE * 2), step = CHUNK_SEC * RATE * 2;
+    const jobs = [];
+    for (let o = 0; o < pcm.length; o += step) {
+      let e = Math.min(pcm.length, o + step);
+      if (pcm.length - e < step / 5) e = pcm.length; // 短い残りは前につなげる
+      jobs.push({ blob: wavBlob(pcm.subarray(o, e), RATE), mime: 'audio/wav', offset: base + o / (RATE * 2), end: base + e / (RATE * 2) });
+      if (e === pcm.length) break;
+    }
+    return { duration, info: mb(pcm.length) + '（ffmpegで変換）', audio: { url: URL.createObjectURL(wavBlob(pcm, RATE)), offset: base }, jobs };
+  } finally {
+    ff.off('progress', prog);
+    try { await ff.unmount(dir); await ff.deleteDir(dir); } catch (e) {}
+  }
 }
 
 async function transcribe(jobs, key, model, ctx, p0, p1, uploaded, tag) {
