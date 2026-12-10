@@ -93,12 +93,12 @@ details summary{cursor:pointer;font-weight:600}
   <h2><span class="n">2</span>授業の動画・音声を選ぶ</h2>
   <div id="drop" class="drop">
     <b>ここをクリックしてファイルを選ぶ</b>（複数まとめて選べます。ドラッグ＆ドロップもOK）<br>
-    <span class="note">MP4・MOV（スマホ）、MTS（ビデオカメラ）、AVI・MKV・MPG、M4A・MP3・WAV など。数GBの動画でもOK</span>
+    <span class="note">MP4・MOV（スマホ）、MTS（ビデオカメラ）、AVI・MKV・MPG、M4A・MP3・WAV など。MP4・MOV・MTSは何GBでもOK</span>
     <input id="file" type="file" accept="video/*,audio/*,.mp4,.mov,.m4a,.mp3,.wav,.aac,.m4v,.3gp,.flac,.ogg,.mts,.m2ts,.ts,.avi,.mkv,.wmv,.mpg,.mpeg,.webm,.mod,.tod,.vob,.flv" class="hidden" multiple>
   </div>
   <div id="fileInfo"></div>
   <div id="modeBox" class="hidden" style="margin-top:6px">
-    <label style="font-weight:400;display:block"><input type="radio" name="mode" id="modeOne" checked> <b>1つの授業</b>としてつなげて分析（カメラで分割されたファイルなど。ファイル名の順につなげます）</label>
+    <label style="font-weight:400;display:block"><input type="radio" name="mode" id="modeOne" checked> <b>1つの授業</b>としてつなげて分析（ビデオカメラで 00000.MTS、00001.MTS… と分割された録画など。ファイル名の順につなげます）</label>
     <label style="font-weight:400;display:block"><input type="radio" name="mode" id="modeSep"> <b>授業ごとに別々</b>に分析（1ファイル＝1授業）</label>
   </div>
   <details style="margin-top:8px">
@@ -430,15 +430,27 @@ function wavBlob(pcm, rate) {
   return new Blob([h.buffer, pcm], { type: 'audio/wav' });
 }
 async function prepareFF(f, base, onp) {
-  if (f.size > 2.1e9) throw new Error(f.name + '：この形式は2GBまでです。2GBを超える場合はVLCなどでMP3にしてください');
+  const isTs = /\.(mts|m2ts|ts)$/i.test(f.name);
+  let mountOpt, inName, pre = [], w0 = 0;
+  if (isTs) {
+    // 動画を丸ごと渡さず、音声のデータだけを抜き出してから変換する（2GB超でもOK）
+    const a = await AacExtract.extractTsAudio(AacExtract.fileReader(f), p => onp && onp(p * 0.7));
+    w0 = 0.7;
+    inName = 'audio.' + (a.codec === 'lpcm' ? 'pcm' : a.codec);
+    if (a.codec === 'lpcm') pre = ['-f', a.lpcm.bits === 16 ? 's16be' : 's24be', '-ar', String(a.lpcm.rate), '-ac', String(a.lpcm.channels)];
+    mountOpt = { blobs: [{ name: inName, data: new Blob(a.parts) }] };
+  } else {
+    if (f.size > 2.1e9) throw new Error(f.name + '：この形式は2GBまでです。2GBを超える場合はVLCなどでMP3にしてください');
+    mountOpt = { files: [f] }; inName = f.name;
+  }
   const ff = await getFF();
   const RATE = 16000, dir = '/in' + Date.now();
-  const prog = ({ progress }) => { if (onp && progress >= 0 && progress <= 1) onp(progress); };
+  const prog = ({ progress }) => { if (onp && progress >= 0 && progress <= 1) onp(w0 + (1 - w0) * progress); };
   ff.on('progress', prog);
   try {
     await ff.createDir(dir);
-    await ff.mount('WORKERFS', { files: [f] }, dir);
-    const ret = await ff.exec(['-nostdin', '-i', dir + '/' + f.name, '-vn', '-sn', '-dn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', '/out.pcm']);
+    await ff.mount('WORKERFS', mountOpt, dir);
+    const ret = await ff.exec(['-nostdin', ...pre, '-i', dir + '/' + inName, '-vn', '-sn', '-dn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', '/out.pcm']);
     let pcm = null;
     try { pcm = await ff.readFile('/out.pcm'); } catch (e) {}
     if (!pcm || pcm.length < RATE * 2) throw new Error(f.name + '：音声を取り出せませんでした（' + (ff.lastLog.filter(l => /error|invalid|no such|not/i.test(l)).slice(-2).join(' / ') || 'ffmpeg ' + ret) + '）');

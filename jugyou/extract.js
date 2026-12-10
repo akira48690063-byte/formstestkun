@@ -186,6 +186,81 @@
     return { size: file.size, read: async (o, l) => new Uint8Array(await file.slice(o, Math.min(o + l, file.size)).arrayBuffer()) };
   }
 
-  const api = { extractAac, fileReader };
+  // MTS / M2TS / TS（ビデオカメラ）から音声のデータだけを抜き出す。何GBでも少しずつ読む
+  async function extractTsAudio(reader, onProgress) {
+    const head = await reader.read(0, 192 * 3 + 8);
+    let ps, off;
+    if (head[0] === 0x47 && head[188] === 0x47 && head[376] === 0x47) { ps = 188; off = 0; }
+    else if (head[4] === 0x47 && head[196] === 0x47 && head[388] === 0x47) { ps = 192; off = 4; }
+    else throw new Error('MTS/TSの形式として読めません');
+    let pmtPid = -1, aPid = -1, aType = null, lpcm = null, outBytes = 0;
+    const parts = [];
+    const BLK = ps * 43690; // 約8MBずつ
+    for (let pos = 0; pos < reader.size; pos += BLK) {
+      const buf = await reader.read(pos, BLK);
+      const n = Math.floor(buf.length / ps);
+      let cur = null, cl = 0; // このブロック分の音声をまとめる
+      for (let i = 0; i < n; i++) {
+        const p = i * ps + off;
+        if (buf[p] !== 0x47) continue;
+        const pid = ((buf[p + 1] & 0x1f) << 8) | buf[p + 2];
+        if (pid !== aPid && aPid >= 0) continue;
+        const pusi = buf[p + 1] & 0x40, afc = (buf[p + 3] >> 4) & 3;
+        if (!(afc & 1)) continue;
+        let q = p + 4;
+        if (afc === 3) q += 1 + buf[q];
+        const end = p + 188;
+        if (q >= end) continue;
+        if (pid === aPid) {
+          if (pusi && buf[q] === 0 && buf[q + 1] === 0 && buf[q + 2] === 1) {
+            q += 9 + buf[q + 8];
+            if (aType === 'lpcm') {
+              if (!lpcm && q + 4 <= end) lpcm = { ch: buf[q + 2] >> 4, fs: buf[q + 2] & 15, bits: buf[q + 3] >> 6 };
+              q += 4;
+            }
+          }
+          if (q < end) {
+            if (!cur) cur = new Uint8Array(buf.length);
+            cur.set(buf.subarray(q, end), cl); cl += end - q;
+          }
+        } else if (pid === 0 && pusi) { // PAT
+          const s = q + 1 + buf[q];
+          const e = Math.min(s + 3 + (((buf[s + 1] & 0x0f) << 8) | buf[s + 2]) - 4, end);
+          for (let k = s + 8; k + 4 <= e; k += 4) {
+            if (((buf[k] << 8) | buf[k + 1]) !== 0) { pmtPid = ((buf[k + 2] & 0x1f) << 8) | buf[k + 3]; break; }
+          }
+        } else if (pid === pmtPid && pusi) { // PMT
+          const s = q + 1 + buf[q];
+          const e = Math.min(s + 3 + (((buf[s + 1] & 0x0f) << 8) | buf[s + 2]) - 4, end);
+          let k = s + 12 + (((buf[s + 10] & 0x0f) << 8) | buf[s + 11]);
+          while (k + 5 <= e) {
+            const st = buf[k], ep = ((buf[k + 1] & 0x1f) << 8) | buf[k + 2], il = ((buf[k + 3] & 0x0f) << 8) | buf[k + 4];
+            let t = null;
+            if (st === 0x81) t = 'ac3';
+            else if (st === 0x87 || st === 0x84) t = 'eac3';
+            else if (st === 0x80) t = 'lpcm';
+            else if (st === 0x03 || st === 0x04) t = 'mp2';
+            else if (st === 0x0f) t = 'aac';
+            else if (st === 0x06) for (let d = k + 5; d + 1 < k + 5 + il; d += 2 + buf[d + 1]) { if (buf[d] === 0x6a) t = 'ac3'; if (buf[d] === 0x7a) t = 'eac3'; }
+            if (t) { aPid = ep; aType = t; break; }
+            k += 5 + il;
+          }
+        }
+      }
+      if (cur) { parts.push(cur.slice(0, cl)); outBytes += cl; }
+      if (onProgress) onProgress(Math.min(1, (pos + BLK) / reader.size));
+    }
+    if (aPid < 0) throw new Error('音声トラックが見つかりません');
+    if (!outBytes) throw new Error('音声のデータがありません');
+    const res = { parts, bytes: outBytes, codec: aType };
+    if (aType === 'lpcm') {
+      const CH = { 1: 1, 3: 2, 4: 3, 5: 3, 6: 4, 7: 4, 8: 5, 9: 6, 10: 7, 11: 8 };
+      const ch = CH[lpcm && lpcm.ch] || 2;
+      res.lpcm = { rate: { 1: 48000, 4: 96000, 5: 192000 }[lpcm && lpcm.fs] || 48000, bits: (lpcm && lpcm.bits) === 1 ? 16 : 24, channels: ch + (ch % 2) };
+    }
+    return res;
+  }
+
+  const api = { extractAac, extractTsAudio, fileReader };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AacExtract = api;
 })(this);
