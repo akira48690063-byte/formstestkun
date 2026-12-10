@@ -116,6 +116,8 @@ details summary{cursor:pointer;font-weight:600}
     <button id="loadBtn">保存した結果を開く</button>
     <input id="loadFile" type="file" accept=".json,application/json" class="hidden">
   </div>
+  <div id="histBox" class="hidden note" style="margin-top:6px"><span id="histNote"></span> <button id="histShow">見る</button> <button id="histClear">すべて消す</button></div>
+  <p class="note" style="margin:6px 0 0">途中でページを閉じても、書き起こしが終わった区間はこのブラウザに残ります。同じファイルを選んで「分析を始める」を押すと、続きから再開します。</p>
   <div id="prog" class="hidden">
     <div id="stage" style="font-weight:600"></div>
     <div id="elapsed" class="note"></div>
@@ -418,6 +420,7 @@ async function prepare(f, base, onp) {
   const ck = [f.name, f.size, f.lastModified, base].join('|');
   if (prepCache.has(ck)) { log('  （前回取り出した音声を使います）'); return prepCache.get(ck); }
   const pr = await prepareRaw(f, base, onp);
+  pr.jobs.forEach(j => j.fid = ck);
   prepCache.set(ck, pr);
   return pr;
 }
@@ -446,6 +449,24 @@ async function prepareRaw(f, base, onp) {
 }
 
 // ffmpeg（ブラウザ版）で音声を16kHzモノラルにする。ファイルは丸ごと読み込まずに少しずつ読む
+// ---------- ブラウザ内の保存（閉じても続きから・結果の履歴） ----------
+const DB = (() => {
+  let p = null;
+  const open = () => p || (p = new Promise((res, rej) => {
+    try {
+      const r = indexedDB.open('jugyou-bunseki', 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('segs'); r.result.createObjectStore('results', { keyPath: 'id' }); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    } catch (e) { rej(e); }
+  }));
+  const run = async (store, mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction(store, mode); const q = fn(t.objectStore(store)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
+  return {
+    get: (st, k) => run(st, 'readonly', o => o.get(k)).catch(() => null),
+    put: (st, v, k) => run(st, 'readwrite', o => k === undefined ? o.put(v) : o.put(v, k)).catch(() => null),
+    del: (st, k) => run(st, 'readwrite', o => o.delete(k)).catch(() => null),
+    all: st => run(st, 'readonly', o => o.getAll()).catch(() => [])
+  };
+})();
 let ffInst = null;
 const prepCache = new Map(), segCache = new WeakMap();
 async function getFF() {
@@ -518,7 +539,10 @@ async function transcribe(jobs, key, model, ctx, p0, p1, uploaded, tag) {
     const a = j.win ? j.offset + j.win[0] : j.offset, b = j.win ? j.offset + j.win[1] : j.end;
     const label = `${tag}（${i + 1}/${jobs.length}：${Analysis.fmt(a)}〜${Analysis.fmt(b)}）`;
     const wk = j.win ? j.win.join('-') : 'all', done = segCache.get(j.blob);
-    if (done && done[wk]) { log('書き起こし ' + label + ' → 前回の結果を使います'); all.push(...done[wk]); continue; }
+    const dbKey = j.fid + '|' + j.offset.toFixed(1) + '|' + wk;
+    let prev = done && done[wk];
+    if (!prev) { const v = await DB.get('segs', dbKey); if (v && v.model) prev = v.segs; }
+    if (prev) { log('書き起こし ' + label + ' → 前回の結果を使います'); all.push(...prev); continue; }
     try {
     let f = shared.get(j.blob);
     if (!f) {
@@ -540,6 +564,7 @@ async function transcribe(jobs, key, model, ctx, p0, p1, uploaded, tag) {
     all.push(...segs);
     if (!segCache.has(j.blob)) segCache.set(j.blob, {});
     segCache.get(j.blob)[wk] = segs;
+    DB.put('segs', { model, segs, at: Date.now() }, dbKey);
     } catch (e) {
       if (e.fatal) throw e;
       failed++;
@@ -595,7 +620,9 @@ $('run').onclick = async () => {
       log(tag + '講評の作成');
       const summary = await summarize(segs, st, key, model, ctx);
       const name = grp.length > 1 ? grp[0].name + ' ほか' + (grp.length - 1) + '本' : grp[0].name;
-      results.push({ r: { version: 1, fileName: name, files: grp.map(f => f.name), createdAt: new Date().toISOString(), model, ctx, duration: st.duration, segments: segs, summary }, audios: aud });
+      const rr = { version: 1, id: 'r' + Date.now(), fileName: name, files: grp.map(f => f.name), createdAt: new Date().toISOString(), model, ctx, duration: st.duration, segments: segs, summary };
+      results.push({ r: rr, audios: aud });
+      DB.put('results', rr);
       refreshSel(); show(results.length - 1);
       log(tag + '完了');
     } catch (e) {
@@ -725,6 +752,21 @@ $('loadFile').onchange = async e => {
   e.target.value = '';
 };
 updateRun();
+DB.all('results').then(list => {
+  if (!list || !list.length) return;
+  list.sort((a, b) => a.createdAt < b.createdAt ? -1 : 1);
+  list.forEach(r => results.push({ r, audios: [] }));
+  refreshSel();
+  $('histNote').textContent = 'これまでの分析結果 ' + list.length + ' 件がこのブラウザに保存されています。';
+  $('histBox').classList.remove('hidden');
+});
+$('histShow').onclick = () => show(results.length - 1);
+$('histClear').onclick = async () => {
+  if (!confirm('このブラウザに保存した分析結果と、途中まで終わった書き起こしをすべて消しますか？')) return;
+  for (const r of await DB.all('results')) await DB.del('results', r.id);
+  try { indexedDB.deleteDatabase('jugyou-bunseki'); } catch (e) {}
+  location.reload();
+};
 </script>
 </body>
 </html>
