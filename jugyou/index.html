@@ -92,11 +92,15 @@ details summary{cursor:pointer;font-weight:600}
 <section id="runSec">
   <h2><span class="n">2</span>授業の動画・音声を選ぶ</h2>
   <div id="drop" class="drop">
-    <b>ここをクリックしてファイルを選ぶ</b>（ドラッグ＆ドロップもできます）<br>
+    <b>ここをクリックしてファイルを選ぶ</b>（複数まとめて選べます。ドラッグ＆ドロップもOK）<br>
     <span class="note">MP4・MOV（スマホやビデオカメラの動画）、M4A・MP3・WAV・AAC など。数GBの動画でもOK</span>
-    <input id="file" type="file" accept="video/*,audio/*,.mp4,.mov,.m4a,.mp3,.wav,.aac,.m4v,.3gp,.flac,.ogg" class="hidden">
+    <input id="file" type="file" accept="video/*,audio/*,.mp4,.mov,.m4a,.mp3,.wav,.aac,.m4v,.3gp,.flac,.ogg" class="hidden" multiple>
   </div>
   <div id="fileInfo"></div>
+  <div id="modeBox" class="hidden" style="margin-top:6px">
+    <label style="font-weight:400;display:block"><input type="radio" name="mode" id="modeOne" checked> <b>1つの授業</b>としてつなげて分析（カメラで分割されたファイルなど。ファイル名の順につなげます）</label>
+    <label style="font-weight:400;display:block"><input type="radio" name="mode" id="modeSep"> <b>授業ごとに別々</b>に分析（1ファイル＝1授業）</label>
+  </div>
   <details style="margin-top:8px">
     <summary>OneDriveにあるファイルを選ぶには</summary>
     <ul class="note">
@@ -122,6 +126,7 @@ details summary{cursor:pointer;font-weight:600}
 <div id="result" class="hidden">
   <section>
     <h2>結果のまとめ <span id="rTitle" class="note" style="font-weight:400"></span></h2>
+    <div id="selBox" class="hidden" style="margin-bottom:8px"><label for="resSel">表示する授業：</label> <select id="resSel" style="width:auto;max-width:100%"></select></div>
     <div class="toolbar">
       <button id="saveJson">結果を保存（あとで開けます）</button>
       <button id="saveCsv">書き起こしをCSVで保存</button>
@@ -173,7 +178,8 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 };
-let file = null, result = null, audioUrl = null;
+let files = [], results = [], result = null, audios = [];
+const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
 
 // ---------- 設定 ----------
 $('key').value = store.get('jb_key') || '';
@@ -211,14 +217,17 @@ const drop = $('drop');
 drop.onclick = () => $('file').click();
 drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); };
-$('file').onchange = e => { if (e.target.files[0]) setFile(e.target.files[0]); };
-function setFile(f) {
-  file = f;
-  $('fileInfo').textContent = '選んだファイル：' + f.name + '（' + mb(f.size) + '）';
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files.length) setFiles(e.dataTransfer.files); };
+$('file').onchange = e => { if (e.target.files.length) setFiles(e.target.files); e.target.value = ''; };
+function setFiles(list) {
+  files = Array.from(list).sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+  const tot = files.reduce((a, f) => a + f.size, 0);
+  $('fileInfo').innerHTML = files.length === 1 ? '選んだファイル：' + esc(files[0].name) + '（' + mb(files[0].size) + '）'
+    : '選んだファイル：' + files.length + '本（合計 ' + mb(tot) + '）<ol class="note" style="margin:4px 0;font-weight:400">' + files.map(f => '<li>' + esc(f.name) + '（' + mb(f.size) + '）</li>').join('') + '</ol>';
+  $('modeBox').classList.toggle('hidden', files.length < 2);
   updateRun();
 }
-function updateRun() { $('run').disabled = !(file && $('key').value.trim()); }
+function updateRun() { $('run').disabled = !(files.length && $('key').value.trim()); }
 function mb(n) { return n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'; }
 
 // ---------- 進行表示 ----------
@@ -372,70 +381,58 @@ ${range ? `音声の ${range[0]} から ${range[1]} までの区間だけを` : 
 }
 
 // ---------- 分析の実行 ----------
-$('run').onclick = async () => {
-  const key = $('key').value.trim(), model = $('model').value, ctx = $('ctx').value.trim();
-  $('run').disabled = true; $('prog').classList.remove('hidden'); $('log').textContent = '';
-  const uploaded = [];
+async function prepare(f, base, onp) {
+  const kind = kindOf(f);
+  if (!kind) throw new Error(f.name + '：この形式には対応していません。MP4・MOV・M4A・MP3・WAVなどにしてください');
+  if (kind === 'mp4') {
+    const x = await AacExtract.extractAac(AacExtract.fileReader(f), onp);
+    const blob = new Blob(x.parts, { type: 'audio/aac' });
+    const chunks = splitAdts(x.parts, x.sampleRate, CHUNK_SEC);
+    return { duration: x.duration, info: mb(x.bytes) + '（' + x.sampleRate + 'Hz）', audio: { url: URL.createObjectURL(blob), offset: base },
+      jobs: chunks.map(c => ({ blob: c.blob, mime: 'audio/aac', offset: base + c.start, end: base + c.end })) };
+  }
+  if (f.size > 1.9e9) throw new Error(f.name + '：音声ファイルが大きすぎます（2GBまで）');
+  const d = await mediaDuration(f) || 0;
+  const n = d ? Math.max(1, Math.round(d / CHUNK_SEC)) : 1;
+  const jobs = [];
+  for (let i = 0; i < n; i++) jobs.push({ blob: f, mime: kind, offset: base, win: n > 1 ? [i * CHUNK_SEC, i === n - 1 ? d : (i + 1) * CHUNK_SEC] : null, end: base + d });
+  return { duration: d, info: mb(f.size), audio: { url: URL.createObjectURL(f), offset: base }, jobs };
+}
+
+async function transcribe(jobs, key, model, ctx, p0, p1, uploaded, tag) {
+  const all = [], shared = new Map();
+  for (let i = 0; i < jobs.length; i++) {
+    const j = jobs[i];
+    const base = p0 + (p1 - p0) * i / jobs.length, span = (p1 - p0) / jobs.length;
+    const a = j.win ? j.offset + j.win[0] : j.offset, b = j.win ? j.offset + j.win[1] : j.end;
+    const label = `${tag}（${i + 1}/${jobs.length}：${Analysis.fmt(a)}〜${Analysis.fmt(b)}）`;
+    let f = shared.get(j.blob);
+    if (!f) {
+      stage('音声を送っています' + label, base);
+      f = await upload(key, j.blob, j.mime, 'lesson-' + i, p => stage('音声を送っています' + label + ' ' + Math.round(p * 100) + '%', base + span * 0.3 * p));
+      uploaded.push(f);
+      if (j.win) shared.set(j.blob, f);
+    }
+    stage('書き起こしています' + label, base + span * 0.35);
+    log('書き起こし ' + label);
+    const range = j.win ? [Analysis.fmt(j.win[0]), Analysis.fmt(j.win[1])] : null;
+    const out = await generate(key, model, [{ fileData: { mimeType: f.mimeType || j.mime, fileUri: f.uri } }, { text: segPrompt(ctx, range) }], SEG_SCHEMA, 32768);
+    const obj = parseLoose(out.text);
+    if (!obj) { log('  ⚠ この区間の結果を読み取れませんでした'); continue; }
+    if (out.finish && out.finish !== 'STOP') log('  ⚠ 途中で打ち切られた可能性があります（' + out.finish + '）');
+    const segs = Analysis.normalize(obj.segments, j.win ? j.win[0] : null, j.win ? j.win[1] + 5 : null);
+    segs.forEach(g => { g.s += j.offset; g.e += j.offset; });
+    log('  ' + segs.length + ' 件の発話');
+    all.push(...segs);
+  }
+  return all;
+}
+
+async function summarize(segs, st, key, model, ctx) {
   try {
-    const kind = kindOf(file);
-    if (!kind) throw new Error('この形式のファイルには対応していません。MP4・MOV・M4A・MP3・WAVなどにしてください');
-    let jobs = [], duration = null, fullBlob = null;
-    if (kind === 'mp4') {
-      stage('動画から音声を取り出しています…', 0);
-      log('音声の取り出し開始：' + file.name);
-      const x = await AacExtract.extractAac(AacExtract.fileReader(file), p => stage('動画から音声を取り出しています… ' + Math.round(p * 100) + '%', p * 0.15));
-      duration = x.duration;
-      log('音声：' + Analysis.fmt(duration) + '、' + mb(x.bytes) + '（' + x.sampleRate + 'Hz）');
-      fullBlob = new Blob(x.parts, { type: 'audio/aac' });
-      const chunks = splitAdts(x.parts, x.sampleRate, CHUNK_SEC);
-      jobs = chunks.map(c => ({ blob: c.blob, mime: 'audio/aac', offset: c.start, end: c.end }));
-    } else {
-      if (file.size > 1.9e9) throw new Error('音声ファイルが大きすぎます（2GBまで）');
-      duration = await mediaDuration(file);
-      fullBlob = file;
-      log('音声ファイル：' + (duration ? Analysis.fmt(duration) : '長さ不明') + '、' + mb(file.size));
-      const n = duration ? Math.max(1, Math.round(duration / CHUNK_SEC)) : 1;
-      for (let i = 0; i < n; i++) jobs.push({ blob: file, mime: kind, offset: 0, win: n > 1 ? [i * CHUNK_SEC, i === n - 1 ? duration : (i + 1) * CHUNK_SEC] : null, end: duration });
-    }
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
-    audioUrl = URL.createObjectURL(fullBlob);
-
-    const all = []; let shared = null;
-    for (let i = 0; i < jobs.length; i++) {
-      const j = jobs[i];
-      const base = 0.15 + 0.75 * i / jobs.length, span = 0.75 / jobs.length;
-      const label = `（${i + 1}/${jobs.length}：${Analysis.fmt(j.win ? j.win[0] : j.offset)}〜${Analysis.fmt(j.win ? j.win[1] : j.end)}）`;
-      let f;
-      if (j.blob === file && shared) f = shared;
-      else {
-        stage('音声を送っています' + label, base);
-        f = await upload(key, j.blob, j.mime, 'lesson-' + i, p => stage('音声を送っています' + label + ' ' + Math.round(p * 100) + '%', base + span * 0.3 * p));
-        uploaded.push(f);
-        if (j.blob === file) shared = f;
-      }
-      stage('書き起こしています' + label, base + span * 0.35);
-      log('書き起こし ' + label);
-      const range = j.win ? [Analysis.fmt(j.win[0]), Analysis.fmt(j.win[1])] : null;
-      const out = await generate(key, model, [{ fileData: { mimeType: f.mimeType || j.mime, fileUri: f.uri } }, { text: segPrompt(ctx, range) }], SEG_SCHEMA, 32768);
-      const obj = parseLoose(out.text);
-      if (!obj) { log('  ⚠ この区間の結果を読み取れませんでした'); continue; }
-      if (out.finish && out.finish !== 'STOP') log('  ⚠ 途中で打ち切られた可能性があります（' + out.finish + '）');
-      let segs = Analysis.normalize(obj.segments, j.win ? j.win[0] : null, j.win ? j.win[1] + 5 : null);
-      segs.forEach(g => { g.s += j.offset; g.e += j.offset; });
-      log('  ' + segs.length + ' 件の発話');
-      all.push(...segs);
-    }
-    if (!all.length) throw new Error('書き起こしが1件も得られませんでした');
-    const segs = Analysis.merge(all);
-    const st = Analysis.stats(segs, duration);
-
-    stage('講評をまとめています…', 0.92);
-    log('講評の作成');
-    let summary = null;
-    try {
-      const lines = segs.map(g => `[${Analysis.fmt(g.s)}] ${g.speaker}/${g.lang}/${g.type}: ${g.text.slice(0, 140)}`).join('\n').slice(0, 120000);
-      const facts = `授業時間 ${Analysis.fmt(st.duration)}、教師の発話 ${pct(st.teacherRatio)}、生徒の発話 ${pct(st.studentRatio)}、教師の英語使用率 ${pct(st.teacherEn)}、発問 ${st.questions} 回（開いた発問 ${st.types.open_q} 回）、平均待ち時間 ${st.avgWait == null ? '不明' : st.avgWait.toFixed(1) + '秒'}、教師が続けて話した最長時間 ${Analysis.fmt(st.longest.len)}（${Analysis.fmt(st.longest.at)}〜）`;
-      const p = `あなたは中学校英語の授業研究に詳しい指導主事です。次の授業の書き起こしと数値をもとに、授業者本人へのふりかえりを書いてください。
+    const lines = segs.map(g => `[${Analysis.fmt(g.s)}] ${g.speaker}/${g.lang}/${g.type}: ${g.text.slice(0, 140)}`).join('\n').slice(0, 120000);
+    const facts = `授業時間 ${Analysis.fmt(st.duration)}、教師の発話 ${pct(st.teacherRatio)}、生徒の発話 ${pct(st.studentRatio)}、教師の英語使用率 ${pct(st.teacherEn)}、発問 ${st.questions} 回（開いた発問 ${st.types.open_q} 回）、平均待ち時間 ${st.avgWait == null ? '不明' : st.avgWait.toFixed(1) + '秒'}、教師が続けて話した最長時間 ${Analysis.fmt(st.longest.len)}（${Analysis.fmt(st.longest.at)}〜）`;
+    const p = `あなたは中学校英語の授業研究に詳しい指導主事です。次の授業の書き起こしと数値をもとに、授業者本人へのふりかえりを書いてください。
 ${ctx ? '授業の情報：' + ctx + '\n' : ''}数値：${facts}
 - phases：授業の流れを活動ごとに区切る（start/end は MM:SS、name は活動名、note はその活動の様子を1文で）
 - good：よかった点を3〜5つ。必ず時刻と具体的な発話を根拠に書く
@@ -445,23 +442,57 @@ ${ctx ? '授業の情報：' + ctx + '\n' : ''}数値：${facts}
 
 書き起こし（[時刻] 話者/言語/種類: 発話）
 ${lines}`;
-      const out = await generate(key, model, [{ text: p }], SUM_SCHEMA, 16384);
-      summary = parseLoose(out.text);
-    } catch (e) { log('  ⚠ 講評は作れませんでした：' + e.message); }
+    const out = await generate(key, model, [{ text: p }], SUM_SCHEMA, 16384);
+    return parseLoose(out.text);
+  } catch (e) { log('  ⚠ 講評は作れませんでした：' + e.message); return null; }
+}
 
-    result = { version: 1, fileName: file.name, createdAt: new Date().toISOString(), model, ctx, duration: st.duration, segments: segs, summary };
-    stage('完了しました', 1);
-    log('完了');
-    render(result);
-  } catch (e) {
-    stage('エラー：' + e.message, null);
-    log('エラー：' + e.message);
-    if (/moov|fragmented|形式|AAC|esds|トラック/.test(e.message)) log('→ この動画は直接読めません。VLCなどで MP3 にしてから選んでください。');
-  } finally {
-    for (const f of uploaded) delFile(key, f);
-    $('run').disabled = false;
+$('run').onclick = async () => {
+  const key = $('key').value.trim(), model = $('model').value, ctx = $('ctx').value.trim();
+  $('run').disabled = true; $('prog').classList.remove('hidden'); $('log').textContent = '';
+  const groups = files.length > 1 && $('modeOne').checked ? [files.slice()] : files.map(f => [f]);
+  let errs = 0;
+  for (let g = 0; g < groups.length; g++) {
+    const grp = groups[g], P = x => (g + x) / groups.length;
+    const tag = groups.length > 1 ? `【${g + 1}/${groups.length}】` : '';
+    const uploaded = [];
+    try {
+      let base = 0; const jobs = [], aud = [];
+      for (let k = 0; k < grp.length; k++) {
+        const f = grp[k];
+        stage(tag + '音声を準備しています：' + f.name, P(0.15 * k / grp.length));
+        log(tag + '音声の準備：' + f.name);
+        const pr = await prepare(f, base, p => stage(tag + '音声を取り出しています：' + f.name + ' ' + Math.round(p * 100) + '%', P(0.15 * (k + p) / grp.length)));
+        log('  ' + Analysis.fmt(pr.duration) + '、' + pr.info + (grp.length > 1 ? '（授業の ' + Analysis.fmt(base) + ' から）' : ''));
+        jobs.push(...pr.jobs); aud.push(pr.audio); base += pr.duration;
+      }
+      const all = await transcribe(jobs, key, model, ctx, P(0.15), P(0.9), uploaded, tag);
+      if (!all.length) throw new Error('書き起こしが1件も得られませんでした');
+      const segs = Analysis.merge(all), st = Analysis.stats(segs, base);
+      stage(tag + '講評をまとめています…', P(0.92));
+      log(tag + '講評の作成');
+      const summary = await summarize(segs, st, key, model, ctx);
+      const name = grp.length > 1 ? grp[0].name + ' ほか' + (grp.length - 1) + '本' : grp[0].name;
+      results.push({ r: { version: 1, fileName: name, files: grp.map(f => f.name), createdAt: new Date().toISOString(), model, ctx, duration: st.duration, segments: segs, summary }, audios: aud });
+      refreshSel(); show(results.length - 1);
+      log(tag + '完了');
+    } catch (e) {
+      errs++;
+      log(tag + 'エラー：' + e.message);
+      if (/moov|fragmented|形式|AAC|esds|トラック/.test(e.message)) log('→ この動画は直接読めません。VLCなどで MP3 にしてから選んでください。');
+    } finally {
+      for (const f of uploaded) delFile(key, f);
+    }
   }
+  stage(errs ? (errs === groups.length ? 'エラーで分析できませんでした（下の記録を見てください）' : `完了しました（${errs}件はエラー）`) : '完了しました', errs === groups.length ? null : 1);
+  $('run').disabled = false;
 };
+function refreshSel() {
+  $('resSel').innerHTML = results.map((x, i) => `<option value="${i}">${i + 1}. ${esc(x.r.fileName)}</option>`).join('');
+  $('selBox').classList.toggle('hidden', results.length < 2);
+}
+$('resSel').onchange = () => show(+$('resSel').value);
+function show(i) { result = results[i].r; audios = results[i].audios; $('resSel').value = String(i); render(result); }
 function pct(x) { return x == null ? '—' : Math.round(x * 100) + '%'; }
 
 // ---------- 表示 ----------
@@ -489,7 +520,8 @@ function render(r) {
   $('types').innerHTML = Object.entries(st.types).map(([k, v]) => `<div class="hbar"><span>${TY[k]}</span><span class="b"><div style="width:${v / maxT * 100}%"></div></span><span>${v}</span></div>`).join('');
   renderAi(r.summary);
   renderTable();
-  if (audioUrl) { $('player').src = audioUrl; $('player').classList.remove('hidden'); $('tlNote').textContent = '帯をクリックすると、その時間の書き起こしに移動して音声を再生します。'; }
+  const pl = $('player'); pl.pause(); pl.removeAttribute('src'); pl.dataset.u = '';
+  if (audios.length) { pl.src = audios[0].url; pl.dataset.u = audios[0].url; pl.classList.remove('hidden'); $('tlNote').textContent = '帯をクリックすると、その時間の書き起こしに移動して音声を再生します。'; }
   else $('player').classList.add('hidden');
   $('result').scrollIntoView({ behavior: 'smooth' });
 }
@@ -535,7 +567,13 @@ function renderTable() {
 }
 ['fSp', 'fTy'].forEach(id => $(id).onchange = renderTable);
 $('fTx').oninput = renderTable;
-function play(t) { const p = $('player'); if (audioUrl && p.src) { p.currentTime = Math.max(0, t - 1); p.play().catch(() => {}); } }
+function play(t) {
+  if (!audios.length) return;
+  let a = audios[0]; for (const x of audios) if (x.offset <= t + 0.5) a = x;
+  const p = $('player');
+  const go = () => { p.currentTime = Math.max(0, t - a.offset - 1); p.play().catch(() => {}); };
+  if (p.dataset.u !== a.url) { p.src = a.url; p.dataset.u = a.url; p.addEventListener('loadedmetadata', go, { once: true }); } else go();
+}
 function jumpTo(t) {
   $('fSp').value = ''; $('fTy').value = ''; $('fTx').value = ''; renderTable();
   let best = 0; result.segments.forEach((g, i) => { if (g.s <= t + 1) best = i; });
@@ -559,8 +597,7 @@ $('loadFile').onchange = async e => {
   try {
     const r = JSON.parse(await f.text());
     if (!r.segments) throw new Error('形式が違います');
-    result = r; if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
-    render(r);
+    results.push({ r, audios: [] }); refreshSel(); show(results.length - 1);
   } catch (err) { alert('読み込めませんでした：' + err.message); }
   e.target.value = '';
 };
