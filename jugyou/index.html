@@ -118,6 +118,7 @@ details summary{cursor:pointer;font-weight:600}
   </div>
   <div id="prog" class="hidden">
     <div id="stage" style="font-weight:600"></div>
+    <div id="elapsed" class="note"></div>
     <div class="bar"><div id="pbar"></div></div>
     <div id="log" class="log"></div>
   </div>
@@ -231,7 +232,11 @@ function updateRun() { $('run').disabled = !(files.length && $('key').value.trim
 function mb(n) { return n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : (n / 1e6).toFixed(1) + ' MB'; }
 
 // ---------- 進行表示 ----------
-function stage(t, p) { $('stage').textContent = t; if (p != null) $('pbar').style.width = Math.round(p * 100) + '%'; }
+let runT0 = 0, stepT0 = 0, stepKey = '', ticker = null;
+function tick() { if (!runT0) return; const now = Date.now(); $('elapsed').textContent = '経過 ' + Analysis.fmt((now - runT0) / 1000) + '（この作業を始めてから ' + Analysis.fmt((now - stepT0) / 1000) + '）' + (/書き起こし/.test(stepKey) ? '　※1区間（10分）に1〜3分ほどかかります。この間バーは動きません' : ''); }
+function startTimer() { runT0 = stepT0 = Date.now(); stepKey = ''; clearInterval(ticker); ticker = setInterval(tick, 1000); }
+function stopTimer() { clearInterval(ticker); tick(); runT0 = 0; }
+function stage(t, p) { const k = t.replace(/\s*\d+%$/, ''); if (k !== stepKey) { stepKey = k; stepT0 = Date.now(); } $('stage').textContent = t; if (p != null) $('pbar').style.width = Math.round(p * 100) + '%'; }
 function log(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function errText(r) { let t = ''; try { const j = await r.json(); t = j.error && j.error.message || JSON.stringify(j); } catch (e) { t = r.statusText; } return r.status + ' ' + t; }
@@ -521,7 +526,7 @@ ${lines}`;
 
 $('run').onclick = async () => {
   const key = $('key').value.trim(), model = $('model').value, ctx = $('ctx').value.trim();
-  $('run').disabled = true; $('prog').classList.remove('hidden'); $('log').textContent = '';
+  $('run').disabled = true; $('prog').classList.remove('hidden'); $('log').textContent = ''; startTimer();
   const groups = files.length > 1 && $('modeOne').checked ? [files.slice()] : files.map(f => [f]);
   let errs = 0;
   for (let g = 0; g < groups.length; g++) {
@@ -557,6 +562,7 @@ $('run').onclick = async () => {
     }
   }
   stage(errs ? (errs === groups.length ? 'エラーで分析できませんでした（下の記録を見てください）' : `完了しました（${errs}件はエラー）`) : '完了しました', errs === groups.length ? null : 1);
+  stopTimer();
   $('run').disabled = false;
 };
 function refreshSel() {
